@@ -1,6 +1,20 @@
 # Read-only Blinkut MCP
 
-The Python service uses the Model Context Protocol SDK's stateless Streamable HTTP transport at `http://127.0.0.1:8000/mcp`. The endpoint requires `Authorization: Bearer <MCP_TOKEN>` supplied privately in the environment. There is no paid inference API. For a remote VM connect through an authenticated SSH tunnel to loopback (port 8000), or terminate TLS at an authenticated private proxy. The public API gateway does not forward this endpoint. Keep Prometheus and Loki private as well.
+The Python service uses the Model Context Protocol SDK's stateless Streamable HTTP transport at `http://127.0.0.1:8000/mcp`. The production HTTPS gateway forwards `/mcp` and `/ops/summary` to this service. Both routes require `Authorization: Bearer <MCP_TOKEN>` supplied privately in the environment. Generate a dedicated random token, share it privately with the competition evaluators, and rotate it after evaluation. There is no paid inference API. Prometheus, Loki and Grafana administration stay on loopback. The public routes are request-limited; absent or incorrect bearer tokens receive HTTP 401.
+
+For a deployed VM use your actual public domain. The monitoring demonstration is a fixed ten-minute JSON RED summary; change `service` to one of catalog, inventory, checkout, payment or notification. It accepts neither custom PromQL nor log queries. The MCP client supports all five existing tools. From Windows PowerShell, set the token from a private prompt instead of typing it into shell history:
+
+```powershell
+$env:MCP_TOKEN = Read-Host 'Evaluator read-only token' -MaskInput
+$base = 'https://sale.example.com'
+$headers = @{ Authorization = "Bearer $env:MCP_TOKEN" }
+Invoke-RestMethod "$base/ops/summary?service=checkout" -Headers $headers
+python ops-mcp/client.py --url "$base/mcp" list
+python ops-mcp/client.py --url "$base/mcp" get_consumer_lag '{"time_window_minutes":10}'
+Remove-Item Env:MCP_TOKEN
+```
+
+The evaluator needs the HTTPS base URL and token only. Check an unauthenticated request to `/ops/summary` also returns 401. For local gateway verification, use `http://127.0.0.1:8080` as the base URL.
 
 An MCP client supporting Streamable HTTP can configure the endpoint URL and bearer header. This repository also contains a Python standard-library protocol client that initializes the session, lists tools, and invokes a tool. Export MCP_TOKEN privately in your shell first.
 

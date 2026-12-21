@@ -50,7 +50,8 @@ class CatalogCacheTest extends Cluster {
     }
 
     private EventEnvelope event(Buyer buyer, long version, int availability) {
-        return new EventEnvelope(UUID.randomUUID(), "inventory", "RESERVED", 1, "key", version,
+        String key = JSON.createArrayNode().add("s").add(buyer.product()).toString();
+        return new EventEnvelope(UUID.randomUUID(), "inventory", "RESERVED", 1, key, version,
                 Instant.now(), UUID.randomUUID(), JSON.createObjectNode().put("store_id", "s")
                 .put("product_id", buyer.product()).put("available", availability));
     }

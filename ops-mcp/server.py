@@ -5,6 +5,7 @@ from typing import Any
 
 import uvicorn
 from mcp.server.fastmcp import FastMCP
+from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 import telemetry
 
@@ -45,6 +46,20 @@ def analyze_checkout_errors(start_time: str, end_time: str) -> dict[str, Any]:
 @mcp.custom_route("/health", methods=["GET"])
 async def health(request):
     return JSONResponse({"status": "UP"})
+
+
+@mcp.custom_route("/ops/summary", methods=["GET"])
+async def summary(request):
+    service = request.query_params.get("service", "checkout")
+    try:
+        telemetry.service_name(service)
+    except ValueError as error:
+        return JSONResponse({"error": str(error)}, status_code=400)
+    try:
+        result = await run_in_threadpool(telemetry.recent_service_metrics, service)
+    except ValueError:
+        return JSONResponse({"error": "Telemetry is currently unavailable"}, status_code=503)
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
 def authenticated_app(token: str):

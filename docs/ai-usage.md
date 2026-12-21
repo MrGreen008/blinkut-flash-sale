@@ -26,3 +26,7 @@ All Git writes were ordinary commits and pushes authorized by the user. No exter
 ## Slot 3
 
 Codex fast-forwarded the existing release feature branch from merged dev, checked GitHub Actions outcomes, reviewed evaluator mappings and the existing concurrency, saga and event tests, and preserved the working application code. AI assistance hardened production Compose logging and readiness, documented an Ubuntu VM/TLS and deployed k6 procedure, and prepared the technical walkthrough. Local verification outcomes are recorded in [local-validation.md](local-validation.md). The user confirmed no authorized VM is available. Deployment and deployed load testing remain pending, with no cloud purchase or submission.
+
+### Final OCI patch
+
+The user selected OCI Always Free Ampere A1 and authorized the feature-branch patch. Codex inspected exact image manifests, replaced only the incompatible Java runtime base, implemented owner-local dead-letter quarantine and in-place replay, exposed the authenticated read-only MCP and RED summary through the gateway, and updated deployment/operator instructions. Existing application dependency versions were preserved. Local regression and focused replay results, dependency-download failures and the scope of ARM verification are recorded in [local-validation.md](local-validation.md). No cloud resources were created.

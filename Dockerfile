@@ -10,7 +10,7 @@ COPY notification notification
 COPY integration-tests/pom.xml integration-tests/pom.xml
 RUN --mount=type=cache,id=blinkut-maven,target=/root/.m2 mvn -B -ntp -pl catalog,inventory,checkout,payment,notification -am -Dmaven.test.skip=true package
 
-FROM eclipse-temurin:17-jre-alpine
+FROM eclipse-temurin:17-jre-noble
 ARG SERVICE
 COPY --from=build /source/${SERVICE}/target/*-exec.jar /app.jar
 USER 10001

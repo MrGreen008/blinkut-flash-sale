@@ -41,6 +41,14 @@ class TelemetryTest(unittest.TestCase):
         self.assertNotIn("message", row)
         self.assertNotIn("authorization", row)
 
+    def test_recent_metrics_window(self):
+        with patch("telemetry.service_metrics", return_value={"service": "checkout"}) as metrics:
+            self.assertEqual(telemetry.recent_service_metrics("checkout"), {"service": "checkout"})
+            service, start, end = metrics.call_args.args
+            self.assertEqual(service, "checkout")
+            start, end = telemetry.window(start, end)
+            self.assertEqual((end - start).total_seconds(), 600)
+
 
 if __name__ == "__main__":
     unittest.main()

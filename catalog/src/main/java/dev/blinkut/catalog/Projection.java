@@ -1,5 +1,7 @@
 package dev.blinkut.catalog;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.blinkut.common.EventEnvelope;
 import java.util.Set;
 import java.util.UUID;
@@ -15,10 +17,12 @@ public class Projection {
     private final JdbcTemplate db;
 
     private final CatalogReads reads;
+    private final ObjectMapper json;
 
-    Projection(JdbcTemplate db, CatalogReads reads) {
+    Projection(JdbcTemplate db, CatalogReads reads, ObjectMapper json) {
         this.db = db;
         this.reads = reads;
+        this.json = json;
     }
 
     @Transactional
@@ -27,12 +31,22 @@ public class Projection {
             throw new IllegalArgumentException("Unexpected inventory event");
         }
         var payload = event.payload();
-        String store = payload.required("store_id").asText();
-        String product = payload.required("product_id").asText();
+        var storeId = payload.required("store_id");
+        var productId = payload.required("product_id");
+        String store = storeId.asText();
+        String product = productId.asText();
         var available = payload.required("available");
-        if (store.isBlank() || product.isBlank() || !available.isIntegralNumber()
+        if (!storeId.isTextual() || !productId.isTextual() || store.isBlank() || product.isBlank() || !available.isIntegralNumber()
                 || !available.canConvertToInt() || available.intValue() < 0) {
             throw new IllegalArgumentException("Invalid inventory snapshot");
+        }
+        try {
+            var key = json.readTree(event.aggregate_key());
+            if (key == null || !key.isArray() || key.size() != 2 || !storeId.equals(key.get(0)) || !productId.equals(key.get(1))) {
+                throw new IllegalArgumentException("Inventory payload does not match aggregate key");
+            }
+        } catch (JsonProcessingException e) {
+            throw new IllegalArgumentException("Invalid inventory aggregate key", e);
         }
         int inserted = db.update("INSERT INTO processed_events(event_id) VALUES (?) ON CONFLICT DO NOTHING", event.event_id());
         if (inserted == 0) return;
