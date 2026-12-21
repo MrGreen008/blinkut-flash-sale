@@ -50,3 +50,44 @@ Status counters reflect measured scenario requests, excluding setup/catalog poll
 | Shed | 30 | 21 | 9 | 0 | 0 | 0 |
 
 The active units were outstanding holds at audit time, not sales. SQL derives confirmed units from post-seed outbox versions and the reservation quantity. Expired or released reservations return to available stock. Follow [load/README.md](../load/README.md) for exact reproduction and Slot 3 live testing.
+
+## Slot 3 final local verification
+
+- The existing `feature/slot-3-hardening` remote branch was fast-forwarded to merged dev commit `c145df7`. GitHub Actions Verify completed successfully for the Slot 2 PR (run 50869905196) and dev merge (run 50869944973). GitHub reports public visibility.
+- `mvn -B clean verify` using cached Maven 3.9.11 targeting Java 17, Docker Desktop Engine 29.9.3 and real Testcontainers dependencies succeeded in **3 min 22 s**. All **24 tests passed**, 0 failures, 0 errors, 0 skipped (1 common, 1 inventory, 2 checkout, 20 integration). No application-code changes were made. The integration suite covers the PostgreSQL stock contention and expiry race, saga recovery, raw-body signatures, consumer duplicate/stale events, broker outage and cache/admission failure handling. The 100-way contention test asserts 17 successful reservations and 83 sold-out responses for 17 units.
+- `python -m unittest discover -s ops-mcp -v` passed **5/5** tests.
+- `docker compose --env-file .env.slot3 -f compose.yaml -f compose.prod.yaml config --quiet` succeeded with privately generated local secrets. The resolved model has 15 services (14 long-running containers plus the topic initializer), memory limits on all services, restart policies on all long-running services, bounded JSON logs and healthchecks for the Java services, gateway, PostgreSQL, Redis, Redpanda and MCP. Only gateway (8080), Grafana (3000), Prometheus (9090), Loki (3100) and MCP (8000) have host port bindings, each on 127.0.0.1. PostgreSQL and Redpanda use named persistent volumes. Telemetry readiness is checked through its private endpoints.
+- Production Compose rebuilt all five Java images. The MCP rebuild failed on a PyPI `cryptography` wheel download read timeout. Its previously verified Slot 2 image was compared to the current `server.py`, `telemetry.py` and `requirements.txt` line by line (case-sensitive, ignoring newline representation) and reused locally. Fresh MCP image build on the deployment remains to be verified. `up -d --no-build --wait --wait-timeout 180` succeeded. All 14 long-running containers were up, the topic job exited 0, all five public health routes returned UP, and the demo and three OpenAPI routes returned HTTP 200.
+- All five Prometheus targets were UP, Grafana `/api/health` returned 200, and Loki `/ready` initially returned 503 before returning 200 on recheck. MCP health returned 200, unauthenticated requests returned 401, authenticated discovery listed all five tools, and `get_consumer_lag` succeeded. The initial PowerShell smoke polling harness timed out despite the database projection being seeded correctly. A standard-library HTTP client successfully completed the purchase and chaos checks below.
+- An actual post-recovery `docker stats --no-stream` sample showed approximately 2.0 GiB of combined container memory on Docker Desktop (12 CPUs exposed, about 7.6 GiB RAM). This was light local traffic. The VM recommendation accounts for the configured limits and host/build headroom.
+
+### Local consumer termination and recovery (G1)
+
+Executed on the isolated Slot 3 production Compose stack with `COMPOSE_PROJECT_NAME=blinkut-slot3` and generated test keys. Test store `slot3-chaos-79612736`, product `festival`, seeded stock 4, users 4. Waited for catalog to report 4, reserved one unit, then killed the live catalog process before checkout. Catalog exited with code 137. While catalog remained unavailable, checkout confirmed order `fc398749-7ee8-4a9f-b0a7-283de04977d0` and a duplicate checkout returned the same ID. Three additional buyers each reserved one unit; a further reserve received HTTP 409. The catalog consumer group had lag 4. Started catalog and observed projection availability 0, matching inventory; the same group reached lag 0. Notification database contained one terminal-order record.
+
+Reproduction on a fresh isolated test store is the [purchase walkthrough](../README.md#local-walkthrough) with stock 4 and users 4. Execute the first reserve, then use the following commands before checkout. Complete checkout for the first hold, make three more reservations using the remaining tokens, and observe the sold-out response. Substitute the actual environment file when running.
+
+```powershell
+$dc = @('compose','--env-file','.env.slot3','-f','compose.yaml','-f','compose.prod.yaml')
+docker @dc kill -s SIGKILL catalog
+docker @dc ps -a catalog
+# While catalog is stopped, complete checkout and reserve the remaining stock.
+docker @dc exec -T redpanda rpk group describe blinkut-catalog-v1 -X brokers=redpanda:9092
+Get-Content -Raw load/audit.sql | docker @dc exec -T postgres psql -U postgres -d inventory -v store_id='<test-store>'
+docker @dc start catalog
+# Poll the public catalog until it matches the inventory audit.
+docker @dc exec -T redpanda rpk group describe blinkut-catalog-v1 -X brokers=redpanda:9092
+```
+
+Observed before and after hold expiry:
+
+| Seeded | Available | Active | Confirmed | Difference | Oversold |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 0 | 3 | 1 | 0 | 0 |
+| 4 | 3 | 0 | 1 | 0 | 0 |
+
+The second row was measured again after TTL expiry. The broker group lag went 4 → 0, and recovered projection version was 6 before TTL and 9 afterward, with availability 3. An authenticated MCP `trace_correlation_id` invocation for `52eeae96-7563-4166-a593-64fef85e7fac` returned catalog, inventory, checkout and payment records, including the successful signed webhook and CONFIRMED transition. This demonstrates consumer outage recovery on real Redpanda and PostgreSQL. It is local functional evidence; it does not measure deployment throughput.
+
+### Public deployment and M6
+
+Pending. The user confirmed an authorized VM is unavailable. No public URL, live load traffic, live latency or throughput, or production availability measurements exist. The Slot 2 k6 table above remains local evidence. Use the [VM setup](../README.md#single-vm-deployment) and [deployed test runbook](../load/README.md#public-deployment-runbook-pending-authorized-vm) once the VM and DNS are arranged.

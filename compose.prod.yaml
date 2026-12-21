@@ -1,13 +1,58 @@
 # Place a TLS reverse proxy on the host in front of 127.0.0.1:8080.
 # Keep application ports on the Compose network; observability stays on loopback.
+x-logging: &bounded-logs
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
+  postgres:
+    logging: *bounded-logs
+  redis:
+    logging: *bounded-logs
+  redpanda:
+    logging: *bounded-logs
+    healthcheck:
+      test: ["CMD", "rpk", "cluster", "info", "-X", "brokers=127.0.0.1:9092"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+  topics:
+    logging: *bounded-logs
+    mem_limit: 256m
+    depends_on:
+      redpanda: { condition: service_healthy }
+  gateway:
+    logging: *bounded-logs
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+  prometheus:
+    logging: *bounded-logs
+  loki:
+    logging: *bounded-logs
+  alloy:
+    logging: *bounded-logs
+  grafana:
+    logging: *bounded-logs
+  mcp:
+    logging: *bounded-logs
   catalog:
     ports: !reset []
+    logging: *bounded-logs
   inventory:
     ports: !reset []
+    logging: *bounded-logs
   checkout:
     ports: !reset []
+    logging: *bounded-logs
   payment:
     ports: !reset []
+    logging: *bounded-logs
   notification:
     ports: !reset []
+    logging: *bounded-logs
