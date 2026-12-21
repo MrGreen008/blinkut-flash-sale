@@ -21,8 +21,18 @@ services:
     profiles: [backbone]
   redpanda:
     image: docker.redpanda.com/redpandadata/redpanda:v24.3.9
-    profiles: [backbone]
+    volumes: ["events:/var/lib/redpanda/data"]
     command: [redpanda, start, --mode, dev-container, --smp, "1", --kafka-addr, "0.0.0.0:9092", --advertise-kafka-addr, "redpanda:9092"]
+  topics:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.3.9
+    depends_on: [redpanda]
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        until rpk cluster info -X brokers=redpanda:9092 >/dev/null 2>&1; do sleep 2; done
+        for service in inventory checkout payment; do
+          rpk topic create blinkut.$$service.v1 -p 3 -r 1 -c retention.ms=-1 -X brokers=redpanda:9092 || rpk topic describe blinkut.$$service.v1 -X brokers=redpanda:9092
+        done
   gateway:
     image: nginx:alpine
     ports: ["127.0.0.1:8080:80"]
@@ -46,9 +56,12 @@ services:
       args: { SERVICE: inventory }
     depends_on:
       postgres: { condition: service_healthy }
+      topics: { condition: service_completed_successfully }
     ports: ["127.0.0.1:8082:8082"]
     environment:
       DB_URL: jdbc:postgresql://postgres/inventory
+      EVENTS_ENABLED: "true"
+      BROKER_URL: redpanda:9092
       DB_USER: inventory
       DB_PASSWORD: ${INVENTORY_PASSWORD:?}
       JWT_SECRET: ${JWT_SECRET:?}
@@ -61,9 +74,12 @@ services:
       args: { SERVICE: checkout }
     depends_on:
       postgres: { condition: service_healthy }
+      topics: { condition: service_completed_successfully }
     ports: ["127.0.0.1:8083:8083"]
     environment:
       DB_URL: jdbc:postgresql://postgres/checkout
+      EVENTS_ENABLED: "true"
+      BROKER_URL: redpanda:9092
       DB_USER: checkout
       DB_PASSWORD: ${CHECKOUT_PASSWORD:?}
       JWT_SECRET: ${JWT_SECRET:?}
@@ -78,9 +94,12 @@ services:
       args: { SERVICE: payment }
     depends_on:
       postgres: { condition: service_healthy }
+      topics: { condition: service_completed_successfully }
     ports: ["127.0.0.1:8084:8084"]
     environment:
       DB_URL: jdbc:postgresql://postgres/payment
+      EVENTS_ENABLED: "true"
+      BROKER_URL: redpanda:9092
       DB_USER: payment
       DB_PASSWORD: ${PAYMENT_PASSWORD:?}
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:?}
@@ -101,3 +120,4 @@ services:
       DB_PASSWORD: ${NOTIFICATION_PASSWORD:?}
 volumes:
   data:
+  events:

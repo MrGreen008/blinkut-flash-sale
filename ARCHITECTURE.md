@@ -12,7 +12,7 @@ Each service runs Flyway against its own database and non-superuser role. Sharin
 | Catalog | Local product projection | Independent reads |
 | Notification | Processed event IDs | Future deduplication |
 
-Redpanda offers Kafka-compatible keyed partitions and offset replay with a single local broker process. It is optional infrastructure here. All business events stay in PostgreSQL in Slot 1. Catalog currently reads only its own empty table. Redis, publication, consumption and replay remain future work.
+Redpanda offers Kafka-compatible keyed partitions and offset replay with a single local broker process. PostgreSQL remains the authoritative writer. Redpanda stores acknowledged copies of the outbox events for independent consumers.
 
 ## Reservation lifecycle
 
@@ -44,4 +44,6 @@ Each producer owns an outbox. Every row has event_id (UUID), aggregate_key (text
 | checkout, order UUID text | ORDER_PENDING, ORDER_CONFIRMING, ORDER_CANCELLING, ORDER_CONFIRMED, ORDER_FAILED | id, reservation_id and owner_id UUIDs, status string without ORDER_ prefix |
 | payment, order UUID text | CHARGE_SUCCEEDED, CHARGE_FAILED, CHARGE_CANCELLED, CHARGE_REFUNDED | order_id UUID, status string without CHARGE_ prefix |
 
-These rows support reconstructing catalog availability from product snapshots. No broker publishing or consumer is active. HTTP callbacks have their own durable delivery state independent of future broker acknowledgments.
+These rows support reconstructing catalog availability from product snapshots. Slot 2 publishes existing outboxes to blinkut.inventory.v1, blinkut.checkout.v1 and blinkut.payment.v1. The envelope contains event_id, producer, event_type, schema_version (1), aggregate_key, version, occurred_at, correlation_id and payload. JSON array text is the inventory partition key. Partition count stays fixed to preserve key ordering. The topic initializer configures three partitions and unlimited time retention for reconstruction. Monitor disk usage on the single broker.
+
+OutboxPublisher processes twenty rows per tick, one short database transaction per send. A transaction-scoped advisory lock serializes publishers in the same database. The oldest unpublished version gates every aggregate; unrelated aggregates can proceed while a failed row waits for next_attempt. Kafka all-acks and idempotent producer retries protect a producer session. Publication is at least once: a process can die after Kafka acknowledges and before PostgreSQL commits published_at. Retrying the same event_id is expected. HTTP callbacks have separate durable delivery state.
