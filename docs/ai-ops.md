@@ -1,0 +1,27 @@
+# Read-only Blinkut MCP
+
+The Python service uses the Model Context Protocol SDK's stateless Streamable HTTP transport at `http://127.0.0.1:8000/mcp`. The endpoint requires `Authorization: Bearer <MCP_TOKEN>` supplied privately in the environment. There is no paid inference API. For a remote VM connect through an authenticated SSH tunnel to loopback (port 8000), or terminate TLS at an authenticated private proxy. The public API gateway does not forward this endpoint. Keep Prometheus and Loki private as well.
+
+An MCP client supporting Streamable HTTP can configure the endpoint URL and bearer header. This repository also contains a Python standard-library protocol client that initializes the session, lists tools, and invokes a tool. Export MCP_TOKEN privately in your shell first.
+
+```powershell
+python ops-mcp/client.py list
+python ops-mcp/client.py get_consumer_lag '{"time_window_minutes":10}'
+python ops-mcp/client.py analyze_checkout_errors '{"start_time":"2026-12-21T13:32:14Z","end_time":"2026-12-21T13:33:44Z"}'
+```
+
+PowerShell may require escaping JSON quotes when passing them to a native command. The same tool can be called through an ordinary MCP client.
+
+| Tool | Inputs | Output |
+| --- | --- | --- |
+| get_service_metrics | service, start_time, end_time | RED estimates, status distribution, p95 |
+| search_service_logs | service, start_time, end_time, optional severity | up to 50 sanitized records |
+| trace_correlation_id | correlation_id, start_time, end_time | up to 100 records across services |
+| get_consumer_lag | time_window_minutes (1–120) | bounded time series of maximum fetch lag |
+| analyze_checkout_errors | start_time, end_time | preceding equal-duration comparison, payment and inventory evidence, correlations, possible cause and uncertainty |
+
+All timestamps must include an explicit timezone. Maximum requested window is two hours. Queries are constructed from whitelisted service names, severity levels, UUIDs and numeric durations. Clients cannot submit arbitrary PromQL/LogQL. The server imposes per-query timeouts, result limits and response-size limits. Unavailable data produces an understandable error or null estimate. It exposes structured operation, outcome, timestamp, correlation and identifier fields rather than raw log content, credentials, headers or bodies.
+
+Example investigation: ask "Why did checkout errors spike at 20:03?" with the actual date and timezone, then use analyze_checkout_errors on a surrounding window. Allow room for a Prometheus scrape before and after the event. Prometheus increase is an estimate; compare with logs and actual terminal orders. No fixed 20:03 incident is fabricated.
+
+Local observed failure incident on 2026-12-21 from 13:33:14 to 13:33:28 UTC (19:03:14–19:03:28 IST): five orders failed and all five units were restored. With a scrape margin of 60 seconds before and 15 seconds after, the actual MCP tool estimated 5.0709 failed payment decisions and compensations, returned the five distinct correlation IDs and identified payment failures. The prior comparison window had insufficient data because the stack had only just started. The trace tool retrieved checkout, payment, inventory and catalog records.

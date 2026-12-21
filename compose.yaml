@@ -67,6 +67,21 @@ services:
     depends_on: [loki]
     mem_limit: 256m
     restart: unless-stopped
+  mcp:
+    build: { context: ./ops-mcp }
+    environment:
+      MCP_TOKEN: ${MCP_TOKEN:?}
+      PROMETHEUS_URL: http://prometheus:9090
+      LOKI_URL: http://loki:3100
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on: [prometheus, loki]
+    mem_limit: 192m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
   grafana:
     image: grafana/grafana:12.1.0
     environment:
