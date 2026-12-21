@@ -128,9 +128,12 @@ services:
       args: { SERVICE: notification }
     depends_on:
       postgres: { condition: service_healthy }
+      topics: { condition: service_completed_successfully }
     ports: ["127.0.0.1:8085:8085"]
     environment:
       DB_URL: jdbc:postgresql://postgres/notification
+      EVENTS_ENABLED: "true"
+      BROKER_URL: redpanda:9092
       DB_USER: notification
       DB_PASSWORD: ${NOTIFICATION_PASSWORD:?}
 volumes:

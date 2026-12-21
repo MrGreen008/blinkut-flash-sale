@@ -10,9 +10,13 @@ Each service runs Flyway against its own database and non-superuser role. Sharin
 | Checkout | Orders and durable recovery work | Notifications |
 | Payment | Charge decisions and delivery attempts | Signed HTTP callback to checkout |
 | Catalog | Local product projection | Independent reads |
-| Notification | Processed event IDs | Future deduplication |
+| Notification | Processed event IDs and mock delivery records | Durable demonstration sink |
 
 Redpanda offers Kafka-compatible keyed partitions and offset replay with a single local broker process. PostgreSQL remains the authoritative writer. Redpanda stores acknowledged copies of the outbox events for independent consumers.
+
+## Notification worker
+
+The independent blinkut-notifications-v1 consumer group subscribes to checkout events. It creates one mock notification for a terminal CONFIRMED or FAILED order. Payment failures are reported after checkout compensation reaches FAILED, avoiding premature and duplicate customer notices. The processed event ID and unique order delivery record commit together. A log after commit is informational. The database record represents simulated delivery; there is no external messaging provider.
 
 ## Catalog projection and replay
 
