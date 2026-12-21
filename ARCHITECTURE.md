@@ -54,6 +54,12 @@ Within one setup allocation, seeded units equal available plus ACTIVE and CONFIR
 
 Business changes and versioned events share one local transaction. Lease, attempt and delivery metadata are operational bookkeeping. No distributed lock spans HTTP. A partner outage can delay settlement indefinitely. A single scheduled loop per service and bounded batches favor simplicity over spike throughput. The recovery guarantee assumes PostgreSQL durability and eventual partner availability.
 
+## Observability
+
+CorrelationFilter accepts a UUID X-Correlation-ID or creates one, echoes it, and places it in the logging context. Checkout stores the creation correlation with the order, SagaJob restores it before partner calls, Charges retains it and WebhookJob restores it before posting a signed callback. The order uses its persisted ID when constructing events even if a later callback carries a different request correlation. Inventory persists reservation correlation for expiry, and records the current request correlation in each inventory event. Subscribers install event correlation around their handlers.
+
+Spring Boot emits Logstash-style JSON. Alloy selects application service containers in the Compose project and sends their logs to Loki. Prometheus scrapes the five private Actuator ports every five seconds. Grafana provisions the Blinkut dashboard and authenticated local access. RED metrics come from http.server.requests, while business counters distinguish successful reservations, sold-out, admission rejects, terminal checkout outcomes, payment decisions, refunds and compensation. The stock_conservation view accounts for the latest seed and confirmed quantities after its version so historical allocations cannot inflate sales. Consumer lag uses the Kafka client's maximum fetch lag gauge, so it can transiently differ from committed offset lag.
+
 ## Persisted event contracts
 
 Each producer owns an outbox. Every row has event_id (UUID), aggregate_key (text), version (positive bigint), event_type (text), payload (JSONB), occurred_at (timestamptz) and nullable published_at (timestamptz). Each aggregate has a unique increasing version. Use the producer and aggregate key together as the ordering scope. Events below describe the state **after** a change.

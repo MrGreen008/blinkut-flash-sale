@@ -1,6 +1,8 @@
 services:
   postgres:
     image: postgres:17-alpine
+    mem_limit: 512m
+    restart: unless-stopped
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
       CATALOG_PASSWORD: ${CATALOG_PASSWORD:?}
@@ -18,10 +20,14 @@ services:
       retries: 30
   redis:
     image: redis:8-alpine
+    mem_limit: 192m
+    restart: unless-stopped
     command: [redis-server, --maxmemory, 128mb, --maxmemory-policy, noeviction]
   redpanda:
     image: docker.redpanda.com/redpandadata/redpanda:v24.3.9
     volumes: ["events:/var/lib/redpanda/data"]
+    mem_limit: 1024m
+    restart: unless-stopped
     command: [redpanda, start, --mode, dev-container, --smp, "1", --kafka-addr, "0.0.0.0:9092", --advertise-kafka-addr, "redpanda:9092"]
   topics:
     image: docker.redpanda.com/redpandadata/redpanda:v24.3.9
@@ -38,6 +44,41 @@ services:
     ports: ["127.0.0.1:8080:80"]
     volumes: ["./infra/nginx.conf:/etc/nginx/conf.d/default.conf:ro"]
     depends_on: [catalog, inventory, checkout]
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=7d"]
+    volumes: ["./infra/prometheus.yml:/etc/prometheus/prometheus.yml:ro", "prom-data:/prometheus"]
+    ports: ["127.0.0.1:9090:9090"]
+    mem_limit: 384m
+    restart: unless-stopped
+  loki:
+    image: grafana/loki:3.5.3
+    command: ["-config.file=/etc/loki/config.yml"]
+    volumes: ["./infra/loki.yml:/etc/loki/config.yml:ro", "loki-data:/loki"]
+    ports: ["127.0.0.1:3100:3100"]
+    mem_limit: 512m
+    restart: unless-stopped
+  alloy:
+    image: grafana/alloy:v1.10.0
+    command: ["run", "--storage.path=/var/lib/alloy", "/etc/alloy/config.alloy"]
+    environment:
+      LOG_PROJECT: ${COMPOSE_PROJECT_NAME:-blinkut-flash-sale}
+    volumes: ["./infra/config.alloy:/etc/alloy/config.alloy:ro", "/var/run/docker.sock:/var/run/docker.sock:ro", "alloy-data:/var/lib/alloy"]
+    depends_on: [loki]
+    mem_limit: 256m
+    restart: unless-stopped
+  grafana:
+    image: grafana/grafana:12.1.0
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    volumes: ["grafana-data:/var/lib/grafana", "./infra/grafana/provisioning:/etc/grafana/provisioning:ro", "./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro"]
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [prometheus, loki]
+    mem_limit: 384m
+    restart: unless-stopped
   catalog:
     build:
       context: .
@@ -46,6 +87,14 @@ services:
       postgres: { condition: service_healthy }
       topics: { condition: service_completed_successfully }
     ports: ["127.0.0.1:8081:8081"]
+    mem_limit: 512m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8081/actuator/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 90s
     environment:
       DB_URL: jdbc:postgresql://postgres/catalog
       EVENTS_ENABLED: "true"
@@ -53,6 +102,8 @@ services:
       CACHE_ENABLED: "true"
       REDIS_HOST: redis
       CATALOG_GROUP: ${CATALOG_GROUP:-blinkut-catalog-v1}
+      SPRING_APPLICATION_NAME: catalog
+      JAVA_TOOL_OPTIONS: -Xms64m -Xmx256m -XX:ActiveProcessorCount=2
       DB_USER: catalog
       DB_PASSWORD: ${CATALOG_PASSWORD:?}
       JWT_SECRET: ${JWT_SECRET:?}
@@ -64,6 +115,14 @@ services:
       postgres: { condition: service_healthy }
       topics: { condition: service_completed_successfully }
     ports: ["127.0.0.1:8082:8082"]
+    mem_limit: 512m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8082/actuator/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 90s
     environment:
       DB_URL: jdbc:postgresql://postgres/inventory
       EVENTS_ENABLED: "true"
@@ -77,6 +136,8 @@ services:
       WAITING_PRODUCT_CAP: ${WAITING_PRODUCT_CAP:-128}
       WAITING_GLOBAL_CAP: ${WAITING_GLOBAL_CAP:-2048}
       WAITING_TTL_MS: ${WAITING_TTL_MS:-15000}
+      SPRING_APPLICATION_NAME: inventory
+      JAVA_TOOL_OPTIONS: -Xms64m -Xmx256m -XX:ActiveProcessorCount=2
       DB_USER: inventory
       DB_PASSWORD: ${INVENTORY_PASSWORD:?}
       JWT_SECRET: ${JWT_SECRET:?}
@@ -91,10 +152,20 @@ services:
       postgres: { condition: service_healthy }
       topics: { condition: service_completed_successfully }
     ports: ["127.0.0.1:8083:8083"]
+    mem_limit: 512m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8083/actuator/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 90s
     environment:
       DB_URL: jdbc:postgresql://postgres/checkout
       EVENTS_ENABLED: "true"
       BROKER_URL: redpanda:9092
+      SPRING_APPLICATION_NAME: checkout
+      JAVA_TOOL_OPTIONS: -Xms64m -Xmx256m -XX:ActiveProcessorCount=2
       DB_USER: checkout
       DB_PASSWORD: ${CHECKOUT_PASSWORD:?}
       JWT_SECRET: ${JWT_SECRET:?}
@@ -111,10 +182,20 @@ services:
       postgres: { condition: service_healthy }
       topics: { condition: service_completed_successfully }
     ports: ["127.0.0.1:8084:8084"]
+    mem_limit: 512m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8084/actuator/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 90s
     environment:
       DB_URL: jdbc:postgresql://postgres/payment
       EVENTS_ENABLED: "true"
       BROKER_URL: redpanda:9092
+      SPRING_APPLICATION_NAME: payment
+      JAVA_TOOL_OPTIONS: -Xms64m -Xmx256m -XX:ActiveProcessorCount=2
       DB_USER: payment
       DB_PASSWORD: ${PAYMENT_PASSWORD:?}
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:?}
@@ -130,12 +211,26 @@ services:
       postgres: { condition: service_healthy }
       topics: { condition: service_completed_successfully }
     ports: ["127.0.0.1:8085:8085"]
+    mem_limit: 512m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8085/actuator/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 90s
     environment:
       DB_URL: jdbc:postgresql://postgres/notification
       EVENTS_ENABLED: "true"
       BROKER_URL: redpanda:9092
+      SPRING_APPLICATION_NAME: notification
+      JAVA_TOOL_OPTIONS: -Xms64m -Xmx256m -XX:ActiveProcessorCount=2
       DB_USER: notification
       DB_PASSWORD: ${NOTIFICATION_PASSWORD:?}
 volumes:
   data:
   events:
+  prom-data:
+  loki-data:
+  alloy-data:
+  grafana-data:

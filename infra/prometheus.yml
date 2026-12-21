@@ -1,0 +1,24 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+scrape_configs:
+  - job_name: catalog
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["catalog:8081"]
+  - job_name: inventory
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["inventory:8082"]
+  - job_name: checkout
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["checkout:8083"]
+  - job_name: payment
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["payment:8084"]
+  - job_name: notification
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["notification:8085"]

@@ -13,10 +13,12 @@ class ReservationController {
     private final Inventory inventory;
 
     private final Admission admission;
+    private final io.micrometer.core.instrument.MeterRegistry metrics;
 
-    ReservationController(Inventory inventory, Admission admission) {
+    ReservationController(Inventory inventory, Admission admission, io.micrometer.core.instrument.MeterRegistry metrics) {
         this.inventory = inventory;
         this.admission = admission;
+        this.metrics = metrics;
     }
 
     record Request(@NotBlank @Size(max=128) String store_id, @NotBlank @Size(max=128) String product_id,
@@ -33,7 +35,16 @@ class ReservationController {
                      @RequestHeader(name = "Idempotency-Key", required = false) String key) {
         UUID owner = UUID.fromString(principal.getName());
         try (var permit = admission.enter(owner, request.store_id(), request.product_id())) {
-            return new Reserved(inventory.reserve(owner, request.store_id(), request.product_id(), request.qty(), key));
+            var reservation = new Reserved(inventory.reserve(owner, request.store_id(), request.product_id(), request.qty(), key));
+            metrics.counter("blinkut.reservation.requests", "outcome", "success").increment();
+            return reservation;
+        } catch (org.springframework.web.server.ResponseStatusException e) {
+            String outcome = e.getStatusCode().value() == 409 ? "sold_out" : "rejected";
+            metrics.counter("blinkut.reservation.requests", "outcome", outcome).increment();
+            throw e;
+        } catch (RuntimeException e) {
+            metrics.counter("blinkut.reservation.requests", "outcome", "error").increment();
+            throw e;
         }
     }
 

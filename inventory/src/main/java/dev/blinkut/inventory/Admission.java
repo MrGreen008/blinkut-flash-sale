@@ -43,6 +43,7 @@ class Admission {
         }
         this.redis = redis;
         this.metrics = metrics;
+        for (String reason : List.of("inflight", "redis", "waiting")) metrics.counter("blinkut.admission.rejected", "reason", reason);
         this.enabled = enabled;
         this.inFlight = new Semaphore(maxInFlight);
         thresholds = new String[]{""+global, ""+user, ""+product, ""+productCap, ""+globalCap, ""+ttlMs};

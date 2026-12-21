@@ -1,7 +1,14 @@
 FROM maven:3.9.11-eclipse-temurin-17 AS build
 WORKDIR /source
-COPY . .
-RUN mvn -B -ntp -DskipTests package
+COPY pom.xml ./
+COPY common common
+COPY catalog catalog
+COPY inventory inventory
+COPY checkout checkout
+COPY payment payment
+COPY notification notification
+COPY integration-tests/pom.xml integration-tests/pom.xml
+RUN mvn -B -ntp -pl catalog,inventory,checkout,payment,notification -am -Dmaven.test.skip=true package
 
 FROM eclipse-temurin:17-jre-alpine
 ARG SERVICE

@@ -30,6 +30,7 @@ class CatalogReads {
         this.redis = redis;
         this.json = json;
         this.metrics = metrics;
+        for (String name : List.of("hit", "miss", "invalidation", "error")) metrics.counter("blinkut.cache."+name);
         this.enabled = enabled;
         this.ttl = Duration.ofSeconds(ttl);
     }

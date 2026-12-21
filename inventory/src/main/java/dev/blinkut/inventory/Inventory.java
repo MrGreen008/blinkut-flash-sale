@@ -3,6 +3,7 @@ package dev.blinkut.inventory;
 import static org.springframework.http.HttpStatus.*;
 
 import java.util.List;
+import dev.blinkut.common.Correlation;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -61,9 +62,9 @@ public class Inventory {
         if (changed == 0) throw new ResponseStatusException(CONFLICT, "Sold out");
         UUID id = UUID.randomUUID();
         db.update("""
-                INSERT INTO reservations(id, owner_id, store_id, product_id, qty, status, expires_at, request_key)
-                VALUES (?,?,?,?,?,'ACTIVE',clock_timestamp()+make_interval(secs => ?),?)
-                """, id, owner, store, product, qty, ttl, key);
+                INSERT INTO reservations(id, owner_id, store_id, product_id, qty, status, expires_at, request_key, correlation_id)
+                VALUES (?,?,?,?,?,'ACTIVE',clock_timestamp()+make_interval(secs => ?),?,?)
+                """, id, owner, store, product, qty, ttl, key, Correlation.current());
         event(store, product, id, "RESERVED");
         return id;
     }
@@ -101,22 +102,22 @@ public class Inventory {
         return result;
     }
 
-    record Due(UUID id, UUID owner) {}
+    record Due(UUID id, UUID owner, UUID correlation) {}
 
     List<Due> due() {
         return db.query("""
-                SELECT id, owner_id FROM reservations WHERE status='ACTIVE' AND expires_at<=now()
+                SELECT id, owner_id, correlation_id FROM reservations WHERE status='ACTIVE' AND expires_at<=now()
                 ORDER BY expires_at LIMIT 200
-                """, (rs, row) -> new Due(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class)));
+                """, (rs, row) -> new Due(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getObject(3, UUID.class)));
     }
 
     private void event(String store, String product, UUID id, String type) {
         db.update("""
-                INSERT INTO outbox(aggregate_key, version, event_type, payload)
-                SELECT jsonb_build_array(store_id, product_id)::text, version, ?,
+                INSERT INTO outbox(aggregate_key, version, event_type, correlation_id, payload)
+                SELECT jsonb_build_array(store_id, product_id)::text, version, ?, ?,
                     jsonb_build_object('store_id',store_id,'product_id',product_id,
                                        'available',available,'reservation_id',?::uuid)
                 FROM stock WHERE store_id=? AND product_id=?
-                """, type, id, store, product);
+                """, type, Correlation.current(), id, store, product);
     }
 }

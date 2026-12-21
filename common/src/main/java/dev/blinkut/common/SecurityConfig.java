@@ -27,6 +27,13 @@ public class SecurityConfig {
     public static final String ISSUER = "blinkut";
 
     @Bean
+    org.springframework.boot.web.servlet.FilterRegistrationBean<CorrelationFilter> correlationFilter() {
+        var bean = new org.springframework.boot.web.servlet.FilterRegistrationBean<>(new CorrelationFilter());
+        bean.setOrder(org.springframework.core.Ordered.HIGHEST_PRECEDENCE);
+        return bean;
+    }
+
+    @Bean
     OpenAPI contracts() {
         return new OpenAPI().schemaRequirement("client", bearer("JWT"))
                 .schemaRequirement("service", bearer("opaque"));

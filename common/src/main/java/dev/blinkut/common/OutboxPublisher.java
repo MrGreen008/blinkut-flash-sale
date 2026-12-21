@@ -33,6 +33,8 @@ public class OutboxPublisher {
         this.metrics = metrics;
         this.service = service;
         this.retryMs = retryMs;
+        metrics.counter("blinkut.outbox.failures");
+        metrics.counter("blinkut.outbox.published");
         metrics.gauge("blinkut.outbox.backlog", db,
                 jdbc -> jdbc.queryForObject("SELECT count(*) FROM outbox WHERE published_at IS NULL", Long.class));
     }
@@ -66,6 +68,12 @@ public class OutboxPublisher {
             return false;
         } catch (ExecutionException | JsonProcessingException | RuntimeException e) {
             metrics.counter("blinkut.outbox.failures").increment();
+            try (var scope = Correlation.use(event.correlation_id())) {
+                org.slf4j.LoggerFactory.getLogger(OutboxPublisher.class).atWarn()
+                        .addKeyValue("operation", "outbox_publish").addKeyValue("outcome", "retry")
+                        .addKeyValue("event_id", event.event_id()).addKeyValue("exception", e.getClass().getSimpleName())
+                        .log("Outbox event will retry");
+            }
             db.update("""
                     UPDATE outbox SET attempts=attempts+1, next_attempt=clock_timestamp()+? * interval '1 millisecond',
                     last_error=? WHERE event_id=?

@@ -38,6 +38,8 @@ public class EventSubscriber implements AutoCloseable {
         this.json = json;
         this.handler = handler;
         this.metrics = metrics;
+        metrics.counter("blinkut.consumer.processed");
+        metrics.counter("blinkut.consumer.failures");
         metrics.gauge("blinkut.consumer.lag.max", lag);
     }
 
@@ -56,7 +58,10 @@ public class EventSubscriber implements AutoCloseable {
                         !record.key().equals(event.aggregate_key()) || event.version() < 1) {
                     throw new IllegalArgumentException("Invalid event envelope");
                 }
-                handler.accept(event);
+                if (event.correlation_id() == null) throw new IllegalArgumentException("Missing correlation ID");
+                try (var scope = Correlation.use(event.correlation_id())) {
+                    handler.accept(event);
+                }
                 metrics.counter("blinkut.consumer.processed").increment();
             }
             if (!records.isEmpty()) reader.commitSync(Duration.ofSeconds(3));

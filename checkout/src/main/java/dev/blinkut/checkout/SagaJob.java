@@ -3,6 +3,7 @@ package dev.blinkut.checkout;
 import static dev.blinkut.checkout.Orders.Status.*;
 
 import org.slf4j.Logger;
+import dev.blinkut.common.Correlation;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -22,10 +23,15 @@ class SagaJob {
     @Scheduled(fixedDelay = 100)
     void recover() {
         for (var work : orders.claim()) {
-            try {
-                process(work);
-            } catch (RestClientException e) {
-                log.warn("Will retry order={} status={} cause={}", work.id(), work.status(), e.getMessage());
+            try (var scope = Correlation.use(work.correlation())) {
+                try {
+                    process(work);
+                } catch (RestClientException e) {
+                    orders.retry();
+                    log.atWarn().addKeyValue("operation", "saga_retry").addKeyValue("order_id", work.id())
+                            .addKeyValue("outcome", work.status()).addKeyValue("exception", e.getClass().getSimpleName())
+                            .log("Will retry saga");
+                }
             }
         }
     }

@@ -8,8 +8,19 @@ public final class HttpClients {
 
     public static RestClient.Builder at(String url) {
         var factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(1000);
-        factory.setReadTimeout(2000);
-        return RestClient.builder().requestFactory(factory).baseUrl(url);
+        factory.setConnectTimeout(timeout("HTTP_CONNECT_TIMEOUT_MS", 1000));
+        factory.setReadTimeout(timeout("HTTP_READ_TIMEOUT_MS", 2000));
+        return RestClient.builder().requestFactory(factory).baseUrl(url)
+                .requestInterceptor((request, body, execution) -> {
+                    request.getHeaders().set(Correlation.HEADER, Correlation.current().toString());
+                    return execution.execute(request, body);
+                });
+    }
+
+    private static int timeout(String key, int fallback) {
+        String value = System.getenv(key);
+        int result = value == null ? fallback : Integer.parseInt(value);
+        if (result <= 0) throw new IllegalArgumentException(key + " must be positive");
+        return result;
     }
 }
