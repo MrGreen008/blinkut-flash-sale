@@ -1,6 +1,11 @@
 **/target/
 .env
+.env.*
+!.env.example
 .idea/
 *.iml
 *.log
 .vscode/
+__pycache__/
+*.pyc
+.venv/

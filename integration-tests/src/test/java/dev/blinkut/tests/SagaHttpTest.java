@@ -99,6 +99,7 @@ class SagaHttpTest extends Cluster {
             await().untilAsserted(() -> assertEquals("CONFIRMED", status(buyer, id)));
             assertEquals("SUCCEEDED", charge(payment, id));
             assertEquals(0, buyer.available(inventory));
+            assertEquals(0, inventory.db().queryForObject("SELECT count(*) FROM stock_conservation WHERE seeded<>available+active+confirmed", Integer.class));
             assertEquals(404, checkout.call("/api/orders/" + id, null, "Authorization", other.token()).statusCode());
             assertEquals(409, checkout.call(CHECKOUT, body(UUID.randomUUID().toString()), headers(buyer, "key")).statusCode());
             assertEquals(409, checkout.call(CHECKOUT, request, headers(buyer, "different")).statusCode());

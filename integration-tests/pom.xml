@@ -9,6 +9,11 @@
   <artifactId>integration-tests</artifactId>
   <dependencies>
     <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>redpanda</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
       <groupId>dev.blinkut</groupId>
       <artifactId>catalog</artifactId>
       <version>${project.version}</version>

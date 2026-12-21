@@ -1,6 +1,6 @@
 # Service boundaries
 
-The gateway forwards public paths only. Clients present short-lived HS256 JWTs issued by the gated inventory setup. Catalog, checkout and inventory share a verification key, so each must be trusted as an issuer. Checkout calls inventory and payment using a separate opaque bearer token. The webhook has its own HMAC secret. Keep all three distinct. Private service ports are bound to loopback for development.
+The gateway forwards public contract paths, selected health/OpenAPI endpoints and the static demonstration page. Clients present short-lived HS256 JWTs issued by the gated inventory setup. Catalog, checkout and inventory share a verification key, so each must be trusted as an issuer. Checkout calls inventory and payment using a separate opaque bearer token. The webhook has its own HMAC secret. Keep all three distinct. Private service ports are bound to loopback for development.
 
 Each service runs Flyway against its own database and non-superuser role. Sharing one PostgreSQL cluster saves local resources and shares its failure domain. No cross-database reads or transactions. The test harness uses isolated schemas on ephemeral PostgreSQL.
 
@@ -10,9 +10,29 @@ Each service runs Flyway against its own database and non-superuser role. Sharin
 | Checkout | Orders and durable recovery work | Notifications |
 | Payment | Charge decisions and delivery attempts | Signed HTTP callback to checkout |
 | Catalog | Local product projection | Independent reads |
-| Notification | Processed event IDs | Future deduplication |
+| Notification | Processed event IDs and mock delivery records | Durable demonstration sink |
 
-Redpanda offers Kafka-compatible keyed partitions and offset replay with a single local broker process. It is optional infrastructure here. All business events stay in PostgreSQL in Slot 1. Catalog currently reads only its own empty table. Redis, publication, consumption and replay remain future work.
+Redpanda offers Kafka-compatible keyed partitions and offset replay with a single local broker process. PostgreSQL remains the authoritative writer. Redpanda stores acknowledged copies of the outbox events for independent consumers.
+
+## Notification worker
+
+The independent blinkut-notifications-v1 consumer group subscribes to checkout events. It creates one mock notification for a terminal CONFIRMED or FAILED order. Payment failures are reported after checkout compensation reaches FAILED, avoiding premature and duplicate customer notices. The processed event ID and unique order delivery record commit together. A log after commit is informational. The database record represents simulated delivery; there is no external messaging provider.
+
+## Catalog projection and replay
+
+Catalog consumes only blinkut.inventory.v1, using its own consumer group. Projection.apply inserts the event ID and upserts a full availability snapshot within one transaction. A duplicate ID does nothing. If a new ID carries an older version, the version predicate preserves the newer product state. The subscriber commits offsets after every successful batch, so a crash or commit failure redelivers events safely. A malformed event stalls its partition until corrected; inspection and redrive tooling is a later concern.
+
+For a maintenance-window rebuild, stop every catalog instance, back up its database and truncate products, processed_events and store_generations in one catalog database transaction. Start catalog with a fresh CATALOG_GROUP value. It consumes from earliest and writes only its own projection. Keep the gateway catalog route unavailable until it catches up. Retain the new group value for subsequent restarts. No payment or notification consumer participates. Replay requires retained history; disk and retention must be monitored.
+
+## Admission and waiting room
+
+The existing reserve endpoint first obtains a per-instance semaphore using tryAcquire. It never waits in an unbounded application queue. Redis runs admission.lua atomically across fixed one-second global, user and store-product counters plus sorted waiting queues. Every product uses the flash-product policy by default. When capacity is unavailable, a buyer gets an expiring queue entry, subject to per-product and global caps. The earliest expiry (first enqueue time, UUID lexical order for ties) determines the head within its product. Only that buyer may enter when capacity is restored. Clients retry the original request with the same JWT. Abandoned entries expire; the script removes expired entries before admission. Global counters bound throughput across products, with FIFO fairness within each product. No client holds a server connection while waiting.
+
+HTTP 429 and Retry-After: 1 signal unavailable capacity, a full queue or Redis failure. The application fails closed when Redis admission is unavailable. A semaphore lease is always released in finally (including inventory conflicts and errors). Redis rate permits are counters that naturally expire, not persistent locks. The stock predicate still governs every admitted request. Compose has evaluation-friendly limits; integration tests opt into tighter ones. Redis uses a bounded memory policy that rejects new writes under pressure, avoiding eviction of admission counters. Tomcat and Hikari also have finite capacities and timeouts.
+
+## Redis catalog cache
+
+CatalogReads reads the store's generation UUID from PostgreSQL before accessing Redis. Projection updates change that UUID in the same transaction as the product snapshot and processed ID. After commit, the old key is deleted best-effort. A concurrent reader can repopulate an old key after deletion, but any subsequent reader observes the new database generation and ignores the obsolete key. Old values expire (15 seconds by default). Each cached list is limited to 1,000 products and 64,000 characters; Redis has a memory limit. An unreachable Redis instance falls back to the local PostgreSQL projection with a short client timeout. During replay, keep reads offline until the fresh projection has caught up.
 
 ## Reservation lifecycle
 
@@ -22,7 +42,7 @@ Redpanda offers Kafka-compatible keyed partitions and offset replay with a singl
 4. Inventory.transition locks the reservation by ID and authenticated owner. Terminal rows return immediately. The ACTIVE update checks clock_timestamp() after the lock wait. At the deadline, expiry wins. Confirm consumes the already deducted units. Release and expiry add them back once. Every terminal change advances the product version and stores an event in the same transaction.
 5. ExpiryJob scans an indexed batch and delegates each row to a separate transactional service call. Two sweepers may discover the same row. Only the first transition can change it. A slow sweep can delay availability but cannot allow an expired confirmation.
 
-Within one setup allocation, seeded units equal available plus ACTIVE and CONFIRMED quantities. Database checks prevent negative quantities and stock outside its allocation. The hot row is the first serialization point at 10× load. Contenders can occupy the JDBC pool, delaying other products and expiry. Admission control is pending.
+Within one setup allocation, seeded units equal available plus ACTIVE and CONFIRMED quantities. Database checks prevent negative quantities and stock outside its allocation. The hot row is the first serialization point at 10× load. Contenders can occupy the JDBC pool, delaying other products and expiry. Admission now bounds in-flight reservations before they can exhaust the connection pool.
 
 ## Order lifecycle and recovery
 
@@ -34,6 +54,12 @@ Within one setup allocation, seeded units equal available plus ACTIVE and CONFIR
 
 Business changes and versioned events share one local transaction. Lease, attempt and delivery metadata are operational bookkeeping. No distributed lock spans HTTP. A partner outage can delay settlement indefinitely. A single scheduled loop per service and bounded batches favor simplicity over spike throughput. The recovery guarantee assumes PostgreSQL durability and eventual partner availability.
 
+## Observability
+
+CorrelationFilter accepts a UUID X-Correlation-ID or creates one, echoes it, and places it in the logging context. Checkout stores the creation correlation with the order, SagaJob restores it before partner calls, Charges retains it and WebhookJob restores it before posting a signed callback. The order uses its persisted ID when constructing events even if a later callback carries a different request correlation. Inventory persists reservation correlation for expiry, and records the current request correlation in each inventory event. Subscribers install event correlation around their handlers.
+
+Spring Boot emits Logstash-style JSON. Alloy selects application service containers in the Compose project and sends their logs to Loki. Prometheus scrapes the five private Actuator ports every five seconds. Grafana provisions the Blinkut dashboard and authenticated local access. RED metrics come from http.server.requests, while business counters distinguish successful reservations, sold-out, admission rejects, terminal checkout outcomes, payment decisions, refunds and compensation. The stock_conservation view accounts for the latest seed and confirmed quantities after its version so historical allocations cannot inflate sales. Consumer lag uses the Kafka client's maximum fetch lag gauge, so it can transiently differ from committed offset lag.
+
 ## Persisted event contracts
 
 Each producer owns an outbox. Every row has event_id (UUID), aggregate_key (text), version (positive bigint), event_type (text), payload (JSONB), occurred_at (timestamptz) and nullable published_at (timestamptz). Each aggregate has a unique increasing version. Use the producer and aggregate key together as the ordering scope. Events below describe the state **after** a change.
@@ -44,4 +70,6 @@ Each producer owns an outbox. Every row has event_id (UUID), aggregate_key (text
 | checkout, order UUID text | ORDER_PENDING, ORDER_CONFIRMING, ORDER_CANCELLING, ORDER_CONFIRMED, ORDER_FAILED | id, reservation_id and owner_id UUIDs, status string without ORDER_ prefix |
 | payment, order UUID text | CHARGE_SUCCEEDED, CHARGE_FAILED, CHARGE_CANCELLED, CHARGE_REFUNDED | order_id UUID, status string without CHARGE_ prefix |
 
-These rows support reconstructing catalog availability from product snapshots. No broker publishing or consumer is active. HTTP callbacks have their own durable delivery state independent of future broker acknowledgments.
+These rows support reconstructing catalog availability from product snapshots. Slot 2 publishes existing outboxes to blinkut.inventory.v1, blinkut.checkout.v1 and blinkut.payment.v1. The envelope contains event_id, producer, event_type, schema_version (1), aggregate_key, version, occurred_at, correlation_id and payload. JSON array text is the inventory partition key. Partition count stays fixed to preserve key ordering. The topic initializer configures three partitions and unlimited time retention for reconstruction. Monitor disk usage on the single broker.
+
+OutboxPublisher processes twenty rows per tick, one short database transaction per send. A transaction-scoped advisory lock serializes publishers in the same database. The oldest unpublished version gates every aggregate; unrelated aggregates can proceed while a failed row waits for next_attempt. Kafka all-acks and idempotent producer retries protect a producer session. Publication is at least once: a process can die after Kafka acknowledges and before PostgreSQL commits published_at. Retrying the same event_id is expected. HTTP callbacks have separate durable delivery state.

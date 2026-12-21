@@ -1,6 +1,7 @@
 package dev.blinkut.inventory;
 
 import org.springframework.scheduling.annotation.Scheduled;
+import dev.blinkut.common.Correlation;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -14,7 +15,9 @@ class ExpiryJob {
     @Scheduled(fixedDelayString = "${EXPIRY_POLL_MS:500}")
     void sweep() {
         for (var due : inventory.due()) {
-            inventory.transition(due.id(), due.owner(), Inventory.Action.CHECK);
+            try (var scope = Correlation.use(due.correlation())) {
+                inventory.transition(due.id(), due.owner(), Inventory.Action.CHECK);
+            }
         }
     }
 }

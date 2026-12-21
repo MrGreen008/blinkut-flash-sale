@@ -1,0 +1,13 @@
+# Place a TLS reverse proxy on the host in front of 127.0.0.1:8080.
+# Keep application ports on the Compose network; observability stays on loopback.
+services:
+  catalog:
+    ports: !reset []
+  inventory:
+    ports: !reset []
+  checkout:
+    ports: !reset []
+  payment:
+    ports: !reset []
+  notification:
+    ports: !reset []

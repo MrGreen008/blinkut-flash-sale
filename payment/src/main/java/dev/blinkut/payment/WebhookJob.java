@@ -3,6 +3,8 @@ package dev.blinkut.payment;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.blinkut.common.HttpClients;
+import dev.blinkut.common.Correlation;
+import java.util.Map;
 import dev.blinkut.common.WebhookSignature;
 import java.time.Instant;
 import org.slf4j.Logger;
@@ -33,14 +35,17 @@ class WebhookJob {
     @Scheduled(fixedDelay = 150)
     void deliver() {
         for (var callback : charges.claim()) {
-            try {
-                byte[] body = json.writeValueAsBytes(callback);
-                checkout.post().uri("/api/payments/webhook").contentType(MediaType.APPLICATION_JSON)
-                        .header("X-Signature", signature.sign(Instant.now().getEpochSecond(), body))
-                        .body(body).retrieve().toBodilessEntity();
-                charges.delivered(callback.order_id());
-            } catch (JsonProcessingException | RestClientException e) {
-                log.warn("Will retry callback order={} cause={}", callback.order_id(), e.getMessage());
+            try (var scope = Correlation.use(callback.correlation())) {
+                try {
+                    byte[] body = json.writeValueAsBytes(Map.of("order_id", callback.order_id(), "status", callback.status()));
+                    checkout.post().uri("/api/payments/webhook").contentType(MediaType.APPLICATION_JSON)
+                            .header("X-Signature", signature.sign(Instant.now().getEpochSecond(), body))
+                            .body(body).retrieve().toBodilessEntity();
+                    charges.delivered(callback.order_id());
+                } catch (JsonProcessingException | RestClientException e) {
+                    log.atWarn().addKeyValue("operation", "webhook_retry").addKeyValue("order_id", callback.order_id())
+                            .addKeyValue("exception", e.getClass().getSimpleName()).log("Will retry callback");
+                }
             }
         }
     }
