@@ -1,0 +1,47 @@
+# Service boundaries
+
+The gateway forwards public paths only. Clients present short-lived HS256 JWTs issued by the gated inventory setup. Catalog, checkout and inventory share a verification key, so each must be trusted as an issuer. Checkout calls inventory and payment using a separate opaque bearer token. The webhook has its own HMAC secret. Keep all three distinct. Private service ports are bound to loopback for development.
+
+Each service runs Flyway against its own database and non-superuser role. Sharing one PostgreSQL cluster saves local resources and shares its failure domain. No cross-database reads or transactions. The test harness uses isolated schemas on ephemeral PostgreSQL.
+
+| Authoritative writer | State | Downstream use |
+| --- | --- | --- |
+| Inventory | Stock and reservations | Catalog projection |
+| Checkout | Orders and durable recovery work | Notifications |
+| Payment | Charge decisions and delivery attempts | Signed HTTP callback to checkout |
+| Catalog | Local product projection | Independent reads |
+| Notification | Processed event IDs | Future deduplication |
+
+Redpanda offers Kafka-compatible keyed partitions and offset replay with a single local broker process. It is optional infrastructure here. All business events stay in PostgreSQL in Slot 1. Catalog currently reads only its own empty table. Redis, publication, consumption and replay remain future work.
+
+## Reservation lifecycle
+
+1. Setup upserts the product, acquiring its row lock. It rejects resetting stock while an ACTIVE reservation exists. Reseeding after settlement starts a fresh allocation and retains history.
+2. Inventory.reserve runs at PostgreSQL READ COMMITTED. The conditional UPDATE checks available >= qty and deducts in one statement. A contender waits on the stock row, then PostgreSQL rechecks the predicate against the committed version. Zero affected rows becomes HTTP 409. The reservation, version increment and outbox row commit together.
+3. Optional reserve keys use a transaction-scoped advisory lock on the buyer/key and a unique constraint. A hash collision can serialize unrelated keys but cannot conflate requests because the lookup uses exact values.
+4. Inventory.transition locks the reservation by ID and authenticated owner. Terminal rows return immediately. The ACTIVE update checks clock_timestamp() after the lock wait. At the deadline, expiry wins. Confirm consumes the already deducted units. Release and expiry add them back once. Every terminal change advances the product version and stores an event in the same transaction.
+5. ExpiryJob scans an indexed batch and delegates each row to a separate transactional service call. Two sweepers may discover the same row. Only the first transition can change it. A slow sweep can delay availability but cannot allow an expired confirmation.
+
+Within one setup allocation, seeded units equal available plus ACTIVE and CONFIRMED quantities. Database checks prevent negative quantities and stock outside its allocation. The hot row is the first serialization point at 10× load. Contenders can occupy the JDBC pool, delaying other products and expiry. Admission control is pending.
+
+## Order lifecycle and recovery
+
+1. OrderController checks for a replay by JWT subject and Idempotency-Key, then asks inventory to validate ownership and liveness. This check is advisory. TTL can win immediately afterward. Orders.create uses INSERT ON CONFLICT DO NOTHING, backed by unique constraints on reservation and on buyer/key. A duplicate reads the winner in the next READ COMMITTED statement. A conflict with another request returns 409.
+2. The creation transaction commits PENDING, deadline, next_attempt and ORDER_PENDING together. No HTTP call holds that transaction open. SagaJob polls due rows. Orders.claim uses FOR UPDATE SKIP LOCKED and UPDATE RETURNING to lease a batch in one statement. A crash leaves work retryable after three seconds. Acknowledged charge requests sleep until the deadline. Unacknowledged requests retry with the same order ID.
+3. Charges.charge chooses a simulated result and inserts once per order, with a delayed delivery timestamp and outbox event. The primary key freezes the first decision. WebhookJob leases callbacks, signs the serialized bytes, sends those same bytes and clears delivery_due only after acknowledgment. Failures retry after five seconds. Retries can overlap on slow batches. All partner operations tolerate duplicates.
+4. WebhookController verifies HMAC before parsing JSON. Orders.payment atomically branches only from PENDING. Success before the database deadline moves to CONFIRMING. Failure, timeout or late success moves to CANCELLING. Duplicate callbacks cannot switch branches. The deadline governs payment acceptance. Once CONFIRMING, retries must resolve the inventory outcome even if the original deadline passes.
+5. Successful confirmation commits CONFIRMED. If the HTTP response is lost, retrying reads the same terminal reservation. If expiry won, checkout enters CANCELLING. Compensation releases the hold, cancels or refunds payment and only then commits FAILED. If a release discovers an already confirmed reservation, it preserves the sale. A cancellation that beats the charge inserts a CANCELLED row to block it. A cancellation after success changes SUCCEEDED to REFUNDED once. A late callback cannot resurrect the order.
+
+Business changes and versioned events share one local transaction. Lease, attempt and delivery metadata are operational bookkeeping. No distributed lock spans HTTP. A partner outage can delay settlement indefinitely. A single scheduled loop per service and bounded batches favor simplicity over spike throughput. The recovery guarantee assumes PostgreSQL durability and eventual partner availability.
+
+## Persisted event contracts
+
+Each producer owns an outbox. Every row has event_id (UUID), aggregate_key (text), version (positive bigint), event_type (text), payload (JSONB), occurred_at (timestamptz) and nullable published_at (timestamptz). Each aggregate has a unique increasing version. Use the producer and aggregate key together as the ordering scope. Events below describe the state **after** a change.
+
+| Producer and key | event_type | JSON payload fields |
+| --- | --- | --- |
+| inventory, JSON array text [store_id, product_id] | STOCK_SEEDED, RESERVED, CONFIRMED, RELEASED, EXPIRED | store_id and product_id strings, available integer, reservation_id UUID or null on seed |
+| checkout, order UUID text | ORDER_PENDING, ORDER_CONFIRMING, ORDER_CANCELLING, ORDER_CONFIRMED, ORDER_FAILED | id, reservation_id and owner_id UUIDs, status string without ORDER_ prefix |
+| payment, order UUID text | CHARGE_SUCCEEDED, CHARGE_FAILED, CHARGE_CANCELLED, CHARGE_REFUNDED | order_id UUID, status string without CHARGE_ prefix |
+
+These rows support reconstructing catalog availability from product snapshots. No broker publishing or consumer is active. HTTP callbacks have their own durable delivery state independent of future broker acknowledgments.

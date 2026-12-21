@@ -1,0 +1,103 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      CATALOG_PASSWORD: ${CATALOG_PASSWORD:?}
+      INVENTORY_PASSWORD: ${INVENTORY_PASSWORD:?}
+      CHECKOUT_PASSWORD: ${CHECKOUT_PASSWORD:?}
+      PAYMENT_PASSWORD: ${PAYMENT_PASSWORD:?}
+      NOTIFICATION_PASSWORD: ${NOTIFICATION_PASSWORD:?}
+    volumes:
+      - data:/var/lib/postgresql/data
+      - ./infra/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 3s
+      timeout: 2s
+      retries: 30
+  redis:
+    image: redis:8-alpine
+    profiles: [backbone]
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.3.9
+    profiles: [backbone]
+    command: [redpanda, start, --mode, dev-container, --smp, "1", --kafka-addr, "0.0.0.0:9092", --advertise-kafka-addr, "redpanda:9092"]
+  gateway:
+    image: nginx:alpine
+    ports: ["127.0.0.1:8080:80"]
+    volumes: ["./infra/nginx.conf:/etc/nginx/conf.d/default.conf:ro"]
+    depends_on: [catalog, inventory, checkout]
+  catalog:
+    build:
+      context: .
+      args: { SERVICE: catalog }
+    depends_on:
+      postgres: { condition: service_healthy }
+    ports: ["127.0.0.1:8081:8081"]
+    environment:
+      DB_URL: jdbc:postgresql://postgres/catalog
+      DB_USER: catalog
+      DB_PASSWORD: ${CATALOG_PASSWORD:?}
+      JWT_SECRET: ${JWT_SECRET:?}
+  inventory:
+    build:
+      context: .
+      args: { SERVICE: inventory }
+    depends_on:
+      postgres: { condition: service_healthy }
+    ports: ["127.0.0.1:8082:8082"]
+    environment:
+      DB_URL: jdbc:postgresql://postgres/inventory
+      DB_USER: inventory
+      DB_PASSWORD: ${INVENTORY_PASSWORD:?}
+      JWT_SECRET: ${JWT_SECRET:?}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?}
+      EVAL_ENABLED: ${EVAL_ENABLED:-false}
+      RESERVATION_TTL_SECONDS: ${RESERVATION_TTL_SECONDS:-120}
+  checkout:
+    build:
+      context: .
+      args: { SERVICE: checkout }
+    depends_on:
+      postgres: { condition: service_healthy }
+    ports: ["127.0.0.1:8083:8083"]
+    environment:
+      DB_URL: jdbc:postgresql://postgres/checkout
+      DB_USER: checkout
+      DB_PASSWORD: ${CHECKOUT_PASSWORD:?}
+      JWT_SECRET: ${JWT_SECRET:?}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:?}
+      INVENTORY_URL: http://inventory:8082
+      PAYMENT_URL: http://payment:8084
+      PAYMENT_TIMEOUT_SECONDS: ${PAYMENT_TIMEOUT_SECONDS:-30}
+  payment:
+    build:
+      context: .
+      args: { SERVICE: payment }
+    depends_on:
+      postgres: { condition: service_healthy }
+    ports: ["127.0.0.1:8084:8084"]
+    environment:
+      DB_URL: jdbc:postgresql://postgres/payment
+      DB_USER: payment
+      DB_PASSWORD: ${PAYMENT_PASSWORD:?}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:?}
+      CHECKOUT_URL: http://checkout:8083
+      PAYMENT_DELAY_MS: ${PAYMENT_DELAY_MS:-1000}
+      FAILURE_PERCENT: ${FAILURE_PERCENT:-0}
+  notification:
+    build:
+      context: .
+      args: { SERVICE: notification }
+    depends_on:
+      postgres: { condition: service_healthy }
+    ports: ["127.0.0.1:8085:8085"]
+    environment:
+      DB_URL: jdbc:postgresql://postgres/notification
+      DB_USER: notification
+      DB_PASSWORD: ${NOTIFICATION_PASSWORD:?}
+volumes:
+  data:
