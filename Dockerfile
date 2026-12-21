@@ -8,7 +8,7 @@ COPY checkout checkout
 COPY payment payment
 COPY notification notification
 COPY integration-tests/pom.xml integration-tests/pom.xml
-RUN mvn -B -ntp -pl catalog,inventory,checkout,payment,notification -am -Dmaven.test.skip=true package
+RUN --mount=type=cache,id=blinkut-maven,target=/root/.m2 mvn -B -ntp -pl catalog,inventory,checkout,payment,notification -am -Dmaven.test.skip=true package
 
 FROM eclipse-temurin:17-jre-alpine
 ARG SERVICE

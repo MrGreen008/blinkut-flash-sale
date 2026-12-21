@@ -100,6 +100,8 @@ def clean_log(labels: dict, value: list) -> dict | None:
         entry = json.loads(value[1])
     except (ValueError, TypeError):
         return None
+    if not isinstance(entry, dict):
+        return None
     # Only application-generated structured fields are returned. Raw log lines and request bodies stay in Loki.
     allowed = ("operation", "outcome", "order_id", "correlation_id", "exception", "level", "logger_name")
     sanitized = {}

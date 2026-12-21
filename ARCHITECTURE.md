@@ -1,6 +1,6 @@
 # Service boundaries
 
-The gateway forwards public paths only. Clients present short-lived HS256 JWTs issued by the gated inventory setup. Catalog, checkout and inventory share a verification key, so each must be trusted as an issuer. Checkout calls inventory and payment using a separate opaque bearer token. The webhook has its own HMAC secret. Keep all three distinct. Private service ports are bound to loopback for development.
+The gateway forwards public contract paths, selected health/OpenAPI endpoints and the static demonstration page. Clients present short-lived HS256 JWTs issued by the gated inventory setup. Catalog, checkout and inventory share a verification key, so each must be trusted as an issuer. Checkout calls inventory and payment using a separate opaque bearer token. The webhook has its own HMAC secret. Keep all three distinct. Private service ports are bound to loopback for development.
 
 Each service runs Flyway against its own database and non-superuser role. Sharing one PostgreSQL cluster saves local resources and shares its failure domain. No cross-database reads or transactions. The test harness uses isolated schemas on ephemeral PostgreSQL.
 

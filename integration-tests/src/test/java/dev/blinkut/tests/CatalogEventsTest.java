@@ -47,6 +47,9 @@ class CatalogEventsTest extends Cluster {
                 assertAvailable(catalog, buyer, 2);
             }
             Buyer.setup(inventory, buyer.product(), 5);
+            String expiring = buyer.reserve(inventory);
+            inventory.db().update("UPDATE reservations SET expires_at=now() WHERE id=?::uuid", expiring);
+            await().atMost(15, TimeUnit.SECONDS).until(() -> buyer.available(inventory) == 5);
             await().atMost(15, TimeUnit.SECONDS).until(() -> inventory.db().queryForObject(
                     "SELECT count(*) FROM outbox WHERE published_at IS NULL", Integer.class) == 0);
             // Inject a duplicate of the seed and an older full snapshot with a different event ID.
@@ -72,15 +75,15 @@ class CatalogEventsTest extends Cluster {
         try (App catalog = catalog("catalog", group)) {
             assertAvailable(catalog, buyer, 5);
             await().atMost(15, TimeUnit.SECONDS).until(() -> catalog.db().queryForObject(
-                    "SELECT count(*) FROM processed_events", Integer.class) == 5);
-            assertEquals(4L, catalog.db().queryForObject("SELECT version FROM products", Long.class));
+                    "SELECT count(*) FROM processed_events", Integer.class) == 7);
+            assertEquals(6L, catalog.db().queryForObject("SELECT version FROM products", Long.class));
             assertAvailable(catalog, buyer, 5);
         }
         try (App replay = catalog("replayed", UUID.randomUUID().toString())) {
             assertAvailable(replay, buyer, 5);
             await().atMost(15, TimeUnit.SECONDS).until(() -> replay.db().queryForObject(
-                    "SELECT count(*) FROM processed_events", Integer.class) == 5);
-            assertEquals(4L, replay.db().queryForObject("SELECT version FROM products", Long.class));
+                    "SELECT count(*) FROM processed_events", Integer.class) == 7);
+            assertEquals(6L, replay.db().queryForObject("SELECT version FROM products", Long.class));
         }
     }
 

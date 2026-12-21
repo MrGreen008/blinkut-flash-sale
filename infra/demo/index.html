@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Blinkut Flash Sale</title>
+<style>
+body{font:16px system-ui,sans-serif;max-width:900px;margin:2rem auto;padding:0 1rem;color:#17231b;background:#f6f8f6}
+header,section{background:white;padding:1.2rem;margin-bottom:1rem;border:1px solid #d7dfd7;border-radius:8px}
+h1,h2{margin-top:0} h1{color:#136c36} label{display:inline-flex;flex-direction:column;gap:.25rem;margin:.35rem 0.5rem .35rem 0}
+input,button{font:inherit;padding:.5rem;border:1px solid #a0aaa2;border-radius:4px}
+button{background:#166738;color:white;cursor:pointer;margin:.3rem .3rem .3rem 0} button:disabled{opacity:.5;cursor:default}
+table{width:100%;border-collapse:collapse} th,td{text-align:left;padding:.5rem;border-bottom:1px solid #ddd}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#edf2ee;padding:.7rem} a{color:#17683a}
+</style></head>
+<body>
+<header><h1>Blinkut Flash Sale</h1><p>Browse the event-driven stock projection, reserve inventory and follow a payment-backed order.</p>
+<nav><a href="/docs/catalog">Catalog API</a> · <a href="/docs/inventory">Inventory API</a> · <a href="/docs/checkout">Checkout API</a></nav></header>
+<section><h2>Service health</h2><button id="refresh-health">Refresh health</button><ul id="health" aria-live="polite"></ul></section>
+<section><h2>Evaluator setup</h2><p>Available only when evaluator setup is enabled. Create an isolated test allocation or paste a buyer token.</p>
+<label>Store <input id="store" value="demo-store"></label><label>Product <input id="product" value="festival-product"></label>
+<label>Stock <input id="stock" type="number" min="0" value="5"></label>
+<button id="setup">Seed test stock</button>
+<label>Buyer token <input id="token" type="password" autocomplete="off"></label></section>
+<section><h2>Catalog</h2><button id="browse">Read catalog</button>
+<table><thead><tr><th>Product</th><th>Available</th></tr></thead><tbody id="products"></tbody></table></section>
+<section><h2>Reservation and checkout</h2><label>Quantity <input id="qty" type="number" min="1" value="1"></label>
+<button id="reserve">Reserve</button><button id="checkout" disabled>Checkout</button>
+<button id="poll" disabled>Check order</button><pre id="result" role="status">Ready.</pre></section>
+<section><h2>Operations</h2><p>Grafana is available on the host's private port 3000 using the configured admin password.
+Use a private tunnel for remote access. MCP uses authenticated Streamable HTTP on private port 8000, path /mcp.
+Connect with the configured bearer token. The repository's docs/ai-ops.md describes the tools.</p></section>
+<script src="/demo.js"></script></body></html>

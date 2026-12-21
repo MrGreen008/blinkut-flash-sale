@@ -18,13 +18,15 @@ public class CorrelationFilter extends OncePerRequestFilter {
         var id = Correlation.parse(request.getHeader(Correlation.HEADER));
         response.setHeader(Correlation.HEADER, id.toString());
         try (var scope = Correlation.use(id)) {
+            int outcome = 500;
             try {
                 chain.doFilter(request, response);
+                outcome = response.getStatus();
             } finally {
                 if (!request.getRequestURI().startsWith("/actuator/")) {
                     var pattern = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
                     log.atInfo().addKeyValue("operation", request.getMethod() + " " + (pattern == null ? "unmapped" : pattern))
-                            .addKeyValue("outcome", response.getStatus()).log("HTTP request completed");
+                            .addKeyValue("outcome", outcome).log("HTTP request completed");
                 }
             }
         }

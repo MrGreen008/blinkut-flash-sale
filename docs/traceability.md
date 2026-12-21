@@ -1,19 +1,19 @@
 # Requirements traceability
 
-Scope is the [supplied brief](requirements.md) as of the end of Slot 1. PASS means locally demonstrated within the stated scope. PARTIAL means some pieces are present. FAIL means absent or undemonstrated. These are engineering assessments, not competition scores.
+Scope is the [supplied brief](requirements.md) through Slot 2. PASS means locally demonstrated. PARTIAL means some pieces or deployment verification remain. FAIL means absent or undemonstrated. These engineering assessments do not estimate competition scores. See [local evidence](local-validation.md).
 
 | Requirement | Status | Evidence and limits |
 | --- | --- | --- |
-| M1 services, contracts, auth | PASS | Five Boot applications, service-specific Flyway migrations, SecurityConfig, SpringDoc /v3/api-docs, [event definitions](../ARCHITECTURE.md) and FoundationTest. Evaluator setup is explicitly opt-in. |
+| M1 services, contracts, auth | PASS | Five runnable Java services, service databases, Flyway, JWT and internal authentication, public gateway OpenAPI links, documented event envelopes, HMAC. Evaluator setup remains opt-in. |
 | M2 inventory | PASS | Inventory and InventoryHttpTest. PostgreSQL conditional deduction, terminal row locks, TTL, constraints and rollback. 100 requests on 32 threads for 17 units gave 17 unique successful reservations, 83 HTTP 409 responses, zero remaining and zero oversold. No claim about the external hammer test. |
 | M3 saga | PASS | Orders, SagaJob, Charges, WebhookJob, WebhookSignatureTest, SagaJobTest and SagaHttpTest. Concurrent idempotent checkout, single charge, delayed success/failure, retries, restart, deadline, late success, expired holds and refund. |
-| M4 event sync | PARTIAL | Transactional versioned outboxes in three writer databases. A forced PostgreSQL outbox failure rolls back inventory. Publisher, consumers, sync latency and replay remain open. |
-| M5 spike protection | PARTIAL | Catalog reads an independent database. Projection is empty. Redis is optional infrastructure. Limits, 429 with Retry-After, waiting room, backpressure and cache invalidation remain open. |
-| M6 deployed load test | FAIL | No k6 run, deployment, RPS, p95 or deployment error-rate evidence. The correctness test is local. |
-| M7 observability and AI ops | PARTIAL | Health, Micrometer and Prometheus endpoint. Correlated structured logs, dashboards, Loki and read-only MCP remain open. |
-| G1 consumer chaos | FAIL | No consumer exists. Checkout restart evidence only covers saga recovery. |
+| M4 event sync | PASS | EventPublisherTest, CatalogEventsTest, NotificationEventsTest. Database atomicity, Redpanda acknowledgement, retry and ordered versions, duplicate/stale protection, catalog replay. Actual Compose broker stop/start drained its backlog. Single-host durability only. |
+| M5 spike protection | PASS | CatalogCacheTest and AdmissionHttpTest; cache generation and fallback, atomic Redis limits, per-product waiting room, queue expiry, bounded concurrency. Actual Compose catalog read during inventory pause and local k6 shedding (60 HTTP 429, no unexpected errors). |
+| M6 deployed load test | PARTIAL | Six k6 modes passed locally, with actual RPS, p95, HTTP status counts and SQL conservation checks. Live VM and target-load evidence pending Slot 3. |
+| M7 observability and AI ops | PASS | Prometheus 5/5 targets, Grafana provisioned dashboard, Loki correlated logs, actual authenticated MCP tool discovery and five invocations. Two real payment failure incidents, including a measured 0%→100% terminal-order failure comparison. Deployment verification pending. |
+| G1 consumer chaos | PARTIAL | Consumer restart/recovery and broker stop/start tests support mandatory M4. Dedicated consumer kill-mid-flow demonstration deferred. |
 | G2 DLQ and replay | FAIL | Deferred. |
-| Engineering and submission | PARTIAL | Source, docs, tests and local Compose verified. No deployment or push. Repository visibility and creation after unlock unverified. |
+| Engineering and submission | PARTIAL | Source, test checkpoints, local Compose, demo page, GitHub Actions workflow and branch commits. GitHub metadata confirms the repository is public with main as default. External deployment and creation-after-unlock verification pending. |
 | Bonus | FAIL | Intentionally excluded by scope. |
 
 ## Evaluator coverage
@@ -21,12 +21,12 @@ Scope is the [supplied brief](requirements.md) as of the end of Slot 1. PASS mea
 | Hook | Evidence |
 | --- | --- |
 | POST /api/eval/setup | FoundationTest checks disabled behavior. Buyer.setup asserts users, id and token. |
-| GET /api/stores/:storeId/products | CatalogController and FoundationTest. Protected endpoint, no synchronized data. |
+| GET /api/stores/:storeId/products | CatalogController, FoundationTest and CatalogEventsTest. Protected endpoint serves independent synchronized projection. |
 | POST /api/cart/reserve | InventoryHttpTest checks reservation_id, validation, ownership, optional retries, contention and sold-out behavior. |
 | POST /api/checkout and GET /api/orders/:id | SagaHttpTest sends 24 requests using a shared buyer/key, checks one ID and final state, ownership and conflicting reuse. |
 | POST /api/payments/webhook | WebhookSignatureTest and SagaHttpTest cover raw bytes, altered whitespace, invalid headers and duplicates. Deployment uses the prescribed secret supplied privately through the environment. |
 
-## Verification history
+## Slot 1 verification history
 
 - Foundation rerun — 1 test passed after correcting the JDBC schema parameter. A preliminary dependency build overlapped source creation and was rerun once sources existed.
 - Inventory — 7 cumulative tests passed. The rollback test intentionally triggers a database constraint error and HTTP 500.
@@ -42,3 +42,7 @@ Scope is the [supplied brief](requirements.md) as of the end of Slot 1. PASS mea
 | FoundationTest | 1 |
 | InventoryHttpTest | 6 |
 | SagaHttpTest | 6 |
+
+## Slot 2 verification
+
+See [local-validation.md](local-validation.md) for checkpoint results, actual k6 measurements, SQL audits, broker restart and telemetry results. See [ai-ops.md](ai-ops.md) for timestamps and MCP evidence.

@@ -72,6 +72,19 @@ class EventPublisherTest extends Cluster {
             }
             assertEquals(List.of(1L, 2L, 3L, 4L), versions);
             assertEquals(1, partitions.size());
+
+            BROKER.getDockerClient().pauseContainerCmd(BROKER.getContainerId()).exec();
+            try {
+                buyer.reserve(app);
+                await().atMost(20, TimeUnit.SECONDS).until(() -> app.db().queryForObject(
+                        "SELECT count(*) FROM outbox WHERE version=5 AND published_at IS NULL AND attempts>0",
+                        Integer.class) == 1);
+            } finally {
+                BROKER.getDockerClient().unpauseContainerCmd(BROKER.getContainerId()).exec();
+            }
+            await().atMost(40, TimeUnit.SECONDS).until(() -> app.db().queryForObject(
+                    "SELECT count(*) FROM outbox WHERE version=5 AND published_at IS NOT NULL",
+                    Integer.class) == 1);
         }
     }
 }
