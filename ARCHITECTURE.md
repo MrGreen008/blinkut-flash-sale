@@ -14,6 +14,12 @@ Each service runs Flyway against its own database and non-superuser role. Sharin
 
 Redpanda offers Kafka-compatible keyed partitions and offset replay with a single local broker process. PostgreSQL remains the authoritative writer. Redpanda stores acknowledged copies of the outbox events for independent consumers.
 
+## Catalog projection and replay
+
+Catalog consumes only blinkut.inventory.v1, using its own consumer group. Projection.apply inserts the event ID and upserts a full availability snapshot within one transaction. A duplicate ID does nothing. If a new ID carries an older version, the version predicate preserves the newer product state. The subscriber commits offsets after every successful batch, so a crash or commit failure redelivers events safely. A malformed event stalls its partition until corrected; inspection and redrive tooling is a later concern.
+
+For a maintenance-window rebuild, stop every catalog instance, back up its database and truncate products and processed_events in one catalog database transaction. Start catalog with a fresh CATALOG_GROUP value. It consumes from earliest and writes only its own projection. Keep the gateway catalog route unavailable until it catches up. Retain the new group value for subsequent restarts. No payment or notification consumer participates. Replay requires retained history; disk and retention must be monitored.
+
 ## Reservation lifecycle
 
 1. Setup upserts the product, acquiring its row lock. It rejects resetting stock while an ACTIVE reservation exists. Reseeding after settlement starts a fresh allocation and retains history.
