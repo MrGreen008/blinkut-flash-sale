@@ -18,7 +18,11 @@ Redpanda offers Kafka-compatible keyed partitions and offset replay with a singl
 
 Catalog consumes only blinkut.inventory.v1, using its own consumer group. Projection.apply inserts the event ID and upserts a full availability snapshot within one transaction. A duplicate ID does nothing. If a new ID carries an older version, the version predicate preserves the newer product state. The subscriber commits offsets after every successful batch, so a crash or commit failure redelivers events safely. A malformed event stalls its partition until corrected; inspection and redrive tooling is a later concern.
 
-For a maintenance-window rebuild, stop every catalog instance, back up its database and truncate products and processed_events in one catalog database transaction. Start catalog with a fresh CATALOG_GROUP value. It consumes from earliest and writes only its own projection. Keep the gateway catalog route unavailable until it catches up. Retain the new group value for subsequent restarts. No payment or notification consumer participates. Replay requires retained history; disk and retention must be monitored.
+For a maintenance-window rebuild, stop every catalog instance, back up its database and truncate products, processed_events and store_generations in one catalog database transaction. Start catalog with a fresh CATALOG_GROUP value. It consumes from earliest and writes only its own projection. Keep the gateway catalog route unavailable until it catches up. Retain the new group value for subsequent restarts. No payment or notification consumer participates. Replay requires retained history; disk and retention must be monitored.
+
+## Redis catalog cache
+
+CatalogReads reads the store's generation UUID from PostgreSQL before accessing Redis. Projection updates change that UUID in the same transaction as the product snapshot and processed ID. After commit, the old key is deleted best-effort. A concurrent reader can repopulate an old key after deletion, but any subsequent reader observes the new database generation and ignores the obsolete key. Old values expire (15 seconds by default). Each cached list is limited to 1,000 products and 64,000 characters; Redis has a memory limit. An unreachable Redis instance falls back to the local PostgreSQL projection with a short client timeout. During replay, keep reads offline until the fresh projection has caught up.
 
 ## Reservation lifecycle
 
