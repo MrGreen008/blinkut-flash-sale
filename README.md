@@ -2,6 +2,12 @@
 
 Java 17 · Spring Boot 3 · PostgreSQL · Maven. [Competition brief](docs/requirements.md) · [Architecture](ARCHITECTURE.md) · [Slot 2 plan](docs/slot-2-plan.md) · [Evidence](docs/traceability.md) · [AI usage](docs/ai-usage.md) · [Slot 2 handoff](SLOT_2_HANDOFF.md).
 
+Blinkut implements a festival-sale backend with expiring stock holds, a durable checkout saga, an independently readable catalog and operational telemetry. Five Spring Boot services communicate by authenticated HTTP and Redpanda events. See the [technical walkthrough](WALKTHROUGH_GUIDE.md) for the purchase lifecycle and interview preparation.
+
+M1–M5 and M7 have local verification evidence. M6 has local k6 measurements and conservation audits, with public deployment and deployed testing pending. See the [current requirement assessment](docs/traceability.md) and [measured results](docs/local-validation.md).
+
+AI assistance covered implementation, targeted review, local verification and documentation. The [AI usage log](docs/ai-usage.md) records the work and its verification per checkpoint. Kubernetes, nearest-store fulfillment and restock suggestions are outside the implemented release scope.
+
 ## Local development
 
 Run `mvn clean verify` with Java 17+, Maven 3.9 and Docker Desktop or Docker Engine available. Testcontainers uses real PostgreSQL 17, Redpanda, Redis and temporary secrets. Run `python -m unittest discover -s ops-mcp -v` for the AI ops unit tests.
@@ -42,19 +48,94 @@ For standalone startup use `java -jar inventory/target/inventory-1.0-SNAPSHOT-ex
 
 Additional app environment settings include OUTBOX_RETRY_MS (1000), OUTBOX_POLL_MS (100), HTTP_CONNECT_TIMEOUT_MS (1000), HTTP_READ_TIMEOUT_MS (2000), DB_POOL_SIZE (12), HTTP_THREADS (100), HTTP_QUEUE (100), HTTP_CONNECTIONS (300). These are passed by Compose and can be set in the environment. [Operational and MCP instructions](docs/ai-ops.md) and [load scripts](load/README.md) contain reproducible demonstrations.
 
-## Single-VM deployment preparation
+## Single-VM deployment
 
-On a VM with Docker Engine and Compose v2.24+, clone the verified branch, create the private environment file, then run:
+Deployment is pending an authorized cloud VM and DNS name. Keep the server running through January 31, 2027. Start with an Ubuntu 24.04 LTS x86-64 VM, 4 vCPUs, 8 GiB RAM and 80 GiB SSD (16 GiB RAM recommended if building images on the host or running larger tests). The Compose runtime memory limits total approximately 6 GiB, including the short-lived topic initializer. This is a configuration estimate. Measure actual usage and free disk on the VM before increasing traffic. A single host is a shared failure domain.
+
+Install Docker Engine from its Ubuntu repository and a host Caddy reverse proxy. On a fresh authorized VM:
 
 ```sh
-docker compose -f compose.yaml -f compose.prod.yaml config --quiet
-docker compose -f compose.yaml -f compose.prod.yaml up -d --build
-docker compose -f compose.yaml -f compose.prod.yaml ps
+sudo apt-get update
+sudo apt-get install -y ca-certificates curl git openssl caddy
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | sudo tee /etc/apt/sources.list.d/docker.list >/dev/null
+sudo apt-get update
+sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo systemctl enable --now docker
+sudo docker compose version
+git clone --branch feature/slot-3-hardening https://github.com/MrGreen008/blinkut-flash-sale.git
+cd blinkut-flash-sale
+umask 077
+cp .env.example .env
+for key in POSTGRES_PASSWORD CATALOG_PASSWORD INVENTORY_PASSWORD CHECKOUT_PASSWORD PAYMENT_PASSWORD NOTIFICATION_PASSWORD JWT_SECRET INTERNAL_TOKEN GRAFANA_ADMIN_PASSWORD MCP_TOKEN; do
+  sed -i "s/^$key=$/$key=$(openssl rand -hex 32)/" .env
+done
+sed -i 's/^EVAL_ENABLED=false$/EVAL_ENABLED=true/' .env
+chmod 600 .env
+nano .env
 ```
 
-The production override removes direct application ports. Configure a TLS reverse proxy on the host to forward a public HTTPS domain to 127.0.0.1:8080. Keep database, Redis, broker and private telemetry/MCP ports off the public firewall. Access Grafana and MCP over an authenticated SSH tunnel. Preserve and back up the named PostgreSQL and Redpanda volumes. The setup flag and prescribed test signing key belong only in the isolated evaluator environment. Alloy needs the Docker socket for log collection and is an infrastructure-trusted container. A read-only mount does not restrict Docker API capabilities; do not expose its listener publicly. The MCP container has no Docker socket or database credentials.
+In the editor supply the exact private competition `WEBHOOK_SECRET` value (use Compose dotenv quoting if necessary). Set `FAILURE_PERCENT=0` for live baseline tests. All other required secrets were generated above. Keep the isolated evaluator environment dedicated to competition data, since the enabled setup hook can create users and reseed stock. See [Docker install guidance](https://docs.docker.com/engine/install/ubuntu/) and [Caddy HTTPS requirements](https://caddyserver.com/docs/automatic-https).
 
-The local Compose run used a single broker and one PostgreSQL cluster. High availability and external TLS/firewall/deployment verification remain for Slot 3.
+With Compose v2.24+:
+
+```sh
+sudo docker compose -f compose.yaml -f compose.prod.yaml config --quiet
+sudo docker compose -f compose.yaml -f compose.prod.yaml up -d --build --wait --wait-timeout 180
+sudo docker compose -f compose.yaml -f compose.prod.yaml ps -a
+sudo docker stats --no-stream
+curl --fail --retry 20 --retry-delay 2 http://127.0.0.1:3100/ready
+curl --fail http://127.0.0.1:9090/-/ready
+curl --fail http://127.0.0.1:3000/api/health
+curl --fail http://127.0.0.1:8000/health
+```
+
+Point the domain's DNS A record to the VM public IPv4. Add an AAAA record only if IPv6 is configured end to end. At the cloud firewall allow TCP 80/443 publicly, TCP 22 from your administrative IP only, and outbound DNS/HTTPS for package downloads and certificates. The production override removes direct application ports and retains gateway, Grafana, Prometheus, Loki and MCP ports on loopback. Database, Redis and broker have no host port bindings.
+
+Replace `sale.example.com` below with the actual DNS name, then run:
+
+```sh
+sudo tee /etc/caddy/Caddyfile >/dev/null <<'EOF'
+sale.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+EOF
+sudo caddy validate --config /etc/caddy/Caddyfile
+sudo systemctl enable --now caddy
+sudo systemctl reload caddy
+curl --fail https://sale.example.com/
+for service in catalog inventory checkout payment notification; do
+  curl --fail "https://sale.example.com/health/$service"
+done
+for service in catalog inventory checkout; do
+  curl --fail "https://sale.example.com/docs/$service" -o /dev/null
+done
+```
+
+From a separate client check the demo, HTTPS certificate, API purchase flow and [live k6 runbook](load/README.md). Access private observability through SSH, substituting the actual SSH account and VM address:
+
+```sh
+ssh -N -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 -L 3100:127.0.0.1:3100 -L 8000:127.0.0.1:8000 ubuntu@VM_HOST
+```
+
+Grafana requires its generated password. MCP requires its token in the bearer header. See [AI ops](docs/ai-ops.md). Alloy has trusted Docker socket access for logs. A read-only socket mount still permits Docker API operations, so keep Alloy private.
+
+The database and broker have named persistent volumes. Docker restart policies restore long-running containers after restart, and the production override bounds container JSON logs. Prometheus and Loki retain seven days of telemetry. Monitor `df -h`, `sudo docker system df`, `sudo docker stats --no-stream` and consumer lag. Event retention is unlimited by time. Take encrypted off-host database backups (e.g. `sudo docker compose exec -T postgres pg_dumpall > backup.sql` under `umask 077`) and coordinated broker volume snapshots using the host backup mechanism. Test restoration before relying on backups. Keep the restricted `.env` and TLS state secure alongside the recovery plan. Avoid `docker compose down -v` on the deployment. Verify the service, VM billing duration and uptime through the required date.
+
+## Public API
+
+| Method and path | Authentication |
+| --- | --- |
+| GET `/api/stores/{storeId}/products` | Buyer JWT |
+| POST `/api/eval/setup` | Environment-gated evaluator hook |
+| POST `/api/cart/reserve` | Buyer JWT |
+| POST `/api/checkout` | Buyer JWT and Idempotency-Key |
+| POST `/api/payments/webhook` | X-Signature HMAC |
+| GET `/api/orders/{id}` | Buyer JWT |
+
+The browser demo uses evaluator-issued tokens when setup is enabled. Open `/` and select a store/product to seed, reserve and track checkout. API schemas are available at `/docs/catalog`, `/docs/inventory` and `/docs/checkout`.
 
 ## Wire assumptions
 
