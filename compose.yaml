@@ -18,7 +18,7 @@ services:
       retries: 30
   redis:
     image: redis:8-alpine
-    command: [redis-server, --maxmemory, 128mb, --maxmemory-policy, volatile-lru]
+    command: [redis-server, --maxmemory, 128mb, --maxmemory-policy, noeviction]
   redpanda:
     image: docker.redpanda.com/redpandadata/redpanda:v24.3.9
     volumes: ["events:/var/lib/redpanda/data"]
@@ -68,6 +68,15 @@ services:
       DB_URL: jdbc:postgresql://postgres/inventory
       EVENTS_ENABLED: "true"
       BROKER_URL: redpanda:9092
+      ADMISSION_ENABLED: "true"
+      REDIS_HOST: redis
+      RESERVE_GLOBAL_RPS: ${RESERVE_GLOBAL_RPS:-3000}
+      RESERVE_USER_RPS: ${RESERVE_USER_RPS:-500}
+      RESERVE_PRODUCT_RPS: ${RESERVE_PRODUCT_RPS:-1000}
+      RESERVE_IN_FLIGHT: ${RESERVE_IN_FLIGHT:-64}
+      WAITING_PRODUCT_CAP: ${WAITING_PRODUCT_CAP:-128}
+      WAITING_GLOBAL_CAP: ${WAITING_GLOBAL_CAP:-2048}
+      WAITING_TTL_MS: ${WAITING_TTL_MS:-15000}
       DB_USER: inventory
       DB_PASSWORD: ${INVENTORY_PASSWORD:?}
       JWT_SECRET: ${JWT_SECRET:?}
