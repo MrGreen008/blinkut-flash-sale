@@ -95,6 +95,11 @@ def service_metrics(service: str, start_time: str, end_time: str) -> dict:
             "note": "Prometheus increases are scrape-based estimates. Null means no matching data."}
 
 
+def recent_service_metrics(service: str) -> dict:
+    end = datetime.now(timezone.utc)
+    return service_metrics(service, (end - timedelta(minutes=10)).isoformat(), end.isoformat())
+
+
 def clean_log(labels: dict, value: list) -> dict | None:
     try:
         entry = json.loads(value[1])

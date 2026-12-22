@@ -4,7 +4,7 @@ Java 17 · Spring Boot 3 · PostgreSQL · Maven. [Competition brief](docs/requir
 
 Blinkut implements a festival-sale backend with expiring stock holds, a durable checkout saga, an independently readable catalog and operational telemetry. Five Spring Boot services communicate by authenticated HTTP and Redpanda events. See the [technical walkthrough](WALKTHROUGH_GUIDE.md) for the purchase lifecycle and interview preparation.
 
-M1–M5 and M7 have local verification evidence. M6 has local k6 measurements and conservation audits, with public deployment and deployed testing pending. See the [current requirement assessment](docs/traceability.md) and [measured results](docs/local-validation.md).
+M1–M5 and M7 have local verification evidence, as do G1 (consumer recovery) and G2 (owner-local dead-letter quarantine and controlled replay). M6 has local k6 measurements and conservation audits, with public deployment and deployed testing pending. See the [current requirement assessment](docs/traceability.md) and [measured results](docs/local-validation.md).
 
 AI assistance covered implementation, targeted review, local verification and documentation. The [AI usage log](docs/ai-usage.md) records the work and its verification per checkpoint. Kubernetes, nearest-store fulfillment and restock suggestions are outside the implemented release scope.
 
@@ -48,15 +48,43 @@ For standalone startup use `java -jar inventory/target/inventory-1.0-SNAPSHOT-ex
 
 Additional app environment settings include OUTBOX_RETRY_MS (1000), OUTBOX_POLL_MS (100), HTTP_CONNECT_TIMEOUT_MS (1000), HTTP_READ_TIMEOUT_MS (2000), DB_POOL_SIZE (12), HTTP_THREADS (100), HTTP_QUEUE (100), HTTP_CONNECTIONS (300). These are passed by Compose and can be set in the environment. [Operational and MCP instructions](docs/ai-ops.md) and [load scripts](load/README.md) contain reproducible demonstrations.
 
-## Single-VM deployment
+## Oracle Cloud Always Free deployment
 
-Deployment is pending an authorized cloud VM and DNS name. Keep the server running through January 31, 2027. Start with an Ubuntu 24.04 LTS x86-64 VM, 4 vCPUs, 8 GiB RAM and 80 GiB SSD (16 GiB RAM recommended if building images on the host or running larger tests). The Compose runtime memory limits total approximately 6 GiB, including the short-lived topic initializer. This is a configuration estimate. Measure actual usage and free disk on the VM before increasing traffic. A single host is a shared failure domain.
+Deployment is pending manual OCI provisioning and DNS. In the OCI Console, select the tenancy home region, an Always Free-eligible `VM.Standard.A1.Flex` shape, 2 OCPUs, 12 GB RAM, Canonical Ubuntu 24.04 LTS **aarch64** (if available and eligible), and an approximately 80 GB boot volume. Use a public subnet with an internet gateway, a public IPv4 address and an SSH public key. Check that existing tenancy resources and the requested configuration fit the Always Free quotas before creating the instance. Oracle currently provides 1,500 A1 OCPU-hours and 9,000 GB-hours per month, plus 200 GB of free block storage per tenancy. The selected shape fits a full 31-day month when it is the only A1 allocation. Availability depends on regional capacity. OCI may reclaim idle free instances, so keep backups and inspect the instance status throughout the required availability period ending January 31, 2027. [OCI Free Tier](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) · [Platform images](https://docs.oracle.com/en-us/iaas/Content/Compute/References/images.htm).
+
+From Windows PowerShell, create a key if needed, upload only its `.pub` file to OCI at provisioning, then connect. Substitute your actual public IP and key path.
+
+```powershell
+ssh-keygen -t ed25519 -f "$env:USERPROFILE\.ssh\blinkut-oci"
+ssh -i "$env:USERPROFILE\.ssh\blinkut-oci" ubuntu@VM_PUBLIC_IP
+```
+
+The Compose runtime memory limit totals approximately 6.2 GiB including the topic initializer. Redis is capped at 128 MB data and Redpanda uses one core. Keep current admission and JVM limits initially, build with limited parallelism on 2 OCPUs, and measure before tuning. The previous light local stack consumed around 2 GiB; that sample is from x86 Docker Desktop. Native ARM performance remains unmeasured.
+
+Registry manifest inspection confirmed native `linux/arm64` for these exact tags:
+
+| Image | Tag |
+| --- | --- |
+| PostgreSQL | `postgres:17-alpine` |
+| Redis | `redis:8-alpine` |
+| Redpanda and initializer | `docker.redpanda.com/redpandadata/redpanda:v24.3.9` |
+| Java build | `maven:3.9.11-eclipse-temurin-17` |
+| Java runtime | `eclipse-temurin:17-jre-noble` (replaces the amd64-only `17-jre-alpine`) |
+| Gateway | `nginx:alpine` |
+| Metrics | `prom/prometheus:v3.5.0` |
+| Dashboards | `grafana/grafana:12.1.0` |
+| Logs and collector | `grafana/loki:3.5.3`, `grafana/alloy:v1.10.0` |
+| MCP base | `python:3.12-alpine` |
+
+PyPI publishes a CPython 3.12 musllinux ARM64 wheel for `pydantic-core==2.33.2` and compatible ABI3 ARM64 musllinux wheels for `cryptography==51.0.1`, the native dependencies seen during the local build attempts. [Pydantic core wheels](https://pypi.org/project/pydantic-core/2.33.2/#files) · [Cryptography wheels](https://pypi.org/project/cryptography/51.0.1/#files). The full ARM Python dependency installation and native execution still need verification on the VM. Use native image selection without a `linux/amd64` override.
 
 Install Docker Engine from its Ubuntu repository and a host Caddy reverse proxy. On a fresh authorized VM:
 
 ```sh
 sudo apt-get update
 sudo apt-get install -y ca-certificates curl git openssl caddy
+uname -m
+dpkg --print-architecture
 sudo install -m 0755 -d /etc/apt/keyrings
 sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
 sudo chmod a+r /etc/apt/keyrings/docker.asc
@@ -65,6 +93,7 @@ sudo apt-get update
 sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 sudo systemctl enable --now docker
 sudo docker compose version
+sudo docker info --format '{{.Architecture}}'
 git clone --branch feature/slot-3-hardening https://github.com/MrGreen008/blinkut-flash-sale.git
 cd blinkut-flash-sale
 umask 077
@@ -79,20 +108,32 @@ nano .env
 
 In the editor supply the exact private competition `WEBHOOK_SECRET` value (use Compose dotenv quoting if necessary). Set `FAILURE_PERCENT=0` for live baseline tests. All other required secrets were generated above. Keep the isolated evaluator environment dedicated to competition data, since the enabled setup hook can create users and reseed stock. See [Docker install guidance](https://docs.docker.com/engine/install/ubuntu/) and [Caddy HTTPS requirements](https://caddyserver.com/docs/automatic-https).
 
-With Compose v2.24+:
+Confirm `aarch64` / `arm64` in the architecture checks. With Compose v2.24+:
 
 ```sh
 sudo docker compose -f compose.yaml -f compose.prod.yaml config --quiet
-sudo docker compose -f compose.yaml -f compose.prod.yaml up -d --build --wait --wait-timeout 180
+sudo docker compose --parallel 1 -f compose.yaml -f compose.prod.yaml build
+sudo docker compose -f compose.yaml -f compose.prod.yaml up -d --no-build --wait --wait-timeout 300
 sudo docker compose -f compose.yaml -f compose.prod.yaml ps -a
 sudo docker stats --no-stream
 curl --fail --retry 20 --retry-delay 2 http://127.0.0.1:3100/ready
 curl --fail http://127.0.0.1:9090/-/ready
 curl --fail http://127.0.0.1:3000/api/health
 curl --fail http://127.0.0.1:8000/health
+sudo docker compose -f compose.yaml -f compose.prod.yaml images
 ```
 
-Point the domain's DNS A record to the VM public IPv4. Add an AAAA record only if IPv6 is configured end to end. At the cloud firewall allow TCP 80/443 publicly, TCP 22 from your administrative IP only, and outbound DNS/HTTPS for package downloads and certificates. The production override removes direct application ports and retains gateway, Grafana, Prometheus, Loki and MCP ports on loopback. Database, Redis and broker have no host port bindings.
+The MCP build keeps its pinned dependencies, retries downloads, and caches them across build attempts. If PyPI or Maven Central returns a transient dependency error, retry the failed service build once the registry is reachable. For example, `sudo docker compose --parallel 1 -f compose.yaml -f compose.prod.yaml build mcp`. The local final patch encountered a PyPI index failure; see [verification details](docs/local-validation.md#final-oci-patch-verification).
+
+Point the domain's DNS A record to the VM public IPv4. Add an AAAA record only if IPv6 is configured end to end. In the OCI subnet security list or network security group allow stateful ingress TCP 80/443 from `0.0.0.0/0`, TCP 22 from your administrative public IP `/32` only, and outbound DNS/HTTPS. Remove broader SSH ingress if present. For the OCI Ubuntu image's host iptables firewall, inspect `sudo iptables -L INPUT -n --line-numbers`; if restrictive rules are present, allow web ports before the reject rule and persist them:
+
+```sh
+sudo iptables -I INPUT 1 -p tcp -m multiport --dports 80,443 -j ACCEPT
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y iptables-persistent
+sudo netfilter-persistent save
+```
+
+The production override removes direct application ports and retains gateway, Grafana, Prometheus, Loki and MCP ports on loopback. Database, Redis and broker have no host port bindings.
 
 Replace `sale.example.com` below with the actual DNS name, then run:
 
@@ -114,13 +155,13 @@ for service in catalog inventory checkout; do
 done
 ```
 
-From a separate client check the demo, HTTPS certificate, API purchase flow and [live k6 runbook](load/README.md). Access private observability through SSH, substituting the actual SSH account and VM address:
+From a separate client check the demo, HTTPS certificate, API purchase flow and [live k6 runbook](load/README.md). Evaluators connect using HTTPS `https://sale.example.com/mcp` (Streamable HTTP) with `Authorization: Bearer <MCP_TOKEN>`, shared privately as a dedicated read-only credential. The authenticated JSON monitoring view at `https://sale.example.com/ops/summary?service=checkout` provides the recent ten-minute RED report. No SSH account or Grafana admin password is required. Available services and example requests are in [AI ops](docs/ai-ops.md). Operators access private Grafana and telemetry over SSH:
 
 ```sh
 ssh -N -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 -L 3100:127.0.0.1:3100 -L 8000:127.0.0.1:8000 ubuntu@VM_HOST
 ```
 
-Grafana requires its generated password. MCP requires its token in the bearer header. See [AI ops](docs/ai-ops.md). Alloy has trusted Docker socket access for logs. A read-only socket mount still permits Docker API operations, so keep Alloy private.
+Grafana requires its generated password. MCP and the public monitoring view enforce bearer authorization at the MCP server, bounded queries and gateway request limits. Alloy has trusted Docker socket access for logs. A read-only socket mount still permits Docker API operations, so keep Alloy private.
 
 The database and broker have named persistent volumes. Docker restart policies restore long-running containers after restart, and the production override bounds container JSON logs. Prometheus and Loki retain seven days of telemetry. Monitor `df -h`, `sudo docker system df`, `sudo docker stats --no-stream` and consumer lag. Event retention is unlimited by time. Take encrypted off-host database backups (e.g. `sudo docker compose exec -T postgres pg_dumpall > backup.sql` under `umask 077`) and coordinated broker volume snapshots using the host backup mechanism. Test restoration before relying on backups. Keep the restricted `.env` and TLS state secure alongside the recovery plan. Avoid `docker compose down -v` on the deployment. Verify the service, VM billing duration and uptime through the required date.
 

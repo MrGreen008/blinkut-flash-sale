@@ -20,9 +20,50 @@ The independent blinkut-notifications-v1 consumer group subscribes to checkout e
 
 ## Catalog projection and replay
 
-Catalog consumes only blinkut.inventory.v1, using its own consumer group. Projection.apply inserts the event ID and upserts a full availability snapshot within one transaction. A duplicate ID does nothing. If a new ID carries an older version, the version predicate preserves the newer product state. The subscriber commits offsets after every successful batch, so a crash or commit failure redelivers events safely. A malformed event stalls its partition until corrected; inspection and redrive tooling is a later concern.
+Catalog consumes only blinkut.inventory.v1, using its own consumer group. Projection.apply validates the product identity against the aggregate key, inserts the event ID and upserts a full availability snapshot within one transaction. A duplicate ID does nothing. If a new ID carries an older version, the version predicate preserves the newer product state. The subscriber commits offsets after every successful batch, so a crash or commit failure redelivers events safely.
 
-For a maintenance-window rebuild, stop every catalog instance, back up its database and truncate products, processed_events and store_generations in one catalog database transaction. Start catalog with a fresh CATALOG_GROUP value. It consumes from earliest and writes only its own projection. Keep the gateway catalog route unavailable until it catches up. Retain the new group value for subsequent restarts. No payment or notification consumer participates. Replay requires retained history; disk and retention must be monitored.
+For a maintenance-window rebuild, stop every catalog instance, back up its database and truncate products, processed_events and store_generations in one catalog database transaction. Start catalog with a fresh CATALOG_GROUP value. Before starting, copy resolved dead-letter repairs into the fresh group as described below so retained poison records can be repaired at their original offsets. It consumes from earliest and writes only its own projection. Keep the gateway catalog route unavailable until it catches up. Retain the new group value for subsequent restarts. No payment or notification consumer participates. Replay requires retained history; disk and retention must be monitored.
+
+## Dead-letter queue and controlled replay
+
+Catalog and notification each own a PostgreSQL `consumer_dead_letters` queue. `EventSubscriber` persists invalid JSON/envelope/payload failures against the original Redpanda group, topic, partition and offset. The row preserves key, original value, event ID when readable, exception type, timestamps and a bounded attempt count. After three deterministic failures the record is quarantined; the consumer reconnects at a five-second interval and waits for an operator-provided repair. Transient database/broker failures continue the existing retry path. The source batch offsets remain uncommitted, including all later records, so inventory snapshots cannot be silently skipped. This deliberately stalls that consumer group until repair; other groups and inventory authority remain independent. The owner-local queue is consulted once per consumed record, adding one indexed database lookup.
+
+An operator supplies a corrected full envelope in `replay_value` through the owning database, using authoritative outbox data. The consumer validates the broker key, readable original event ID/version and the catalog payload identity, then processes the replacement at the original source offset. A bad replacement returns the record to quarantine. A successful handler commits its normal idempotent effect and records `resolved_at` before acknowledging the batch. The replacement persists for redelivery after an offset-commit failure. This queue is database-backed rather than a second broker topic, so it can preserve the original offset without introducing a separate redrive stream or advancing over a poison record.
+
+### Operator replay
+
+SSH to the VM. Use the corresponding owner database (`catalog` for inventory events, `notification` for checkout events). List unresolved quarantines:
+
+```sh
+sudo docker compose -f compose.yaml -f compose.prod.yaml exec -T postgres psql -U postgres -d catalog -c \
+  'SELECT consumer_group,source_topic,source_partition,source_offset,event_id,failure_type,attempts FROM consumer_dead_letters WHERE resolved_at IS NULL ORDER BY first_failed_at'
+```
+
+Inspect the selected row's `original_key`, `original_value` and event ID privately. Retrieve the event from the producer's outbox (`inventory` or `checkout` database) by its event ID, compare the full envelope and save the corrected JSON in `repaired.json` with restricted permissions. The corrected envelope must have the same event ID and version when readable, the same broker key, producer and event type, and the verified payload. An unreadable ID requires reconstructing the exact authoritative event. An absent broker key or unrecoverable event requires investigation with the consumer stopped; do not advance the offset.
+
+Substitute the values from the selected row (the example uses catalog). The SQL literal is quoted by psql. Exactly one row should be queued for replay:
+
+```sh
+sudo docker compose -f compose.yaml -f compose.prod.yaml exec -T postgres psql -U postgres -d catalog \
+  -v ON_ERROR_STOP=1 -v grp=blinkut-catalog-v1 -v topic=blinkut.inventory.v1 -v part=0 -v off=123 \
+  -v repaired="$(cat repaired.json)" <<'SQL'
+UPDATE consumer_dead_letters SET replay_value=:'repaired'
+WHERE consumer_group=:'grp' AND source_topic=:'topic' AND source_partition=:part AND source_offset=:off
+  AND attempts=3 AND resolved_at IS NULL AND replay_value IS NULL
+RETURNING event_id, source_offset;
+SQL
+```
+
+Recheck `resolved_at`, the product version/availability, and `rpk group describe`. If replay fails, the queue clears the rejected replacement and permits an operator to correct it. Never reset offsets past an unresolved event. For a fresh catalog group during a controlled projection rebuild, copy the old group's resolved repairs before starting it, substituting the actual old and new group values:
+
+```sql
+INSERT INTO consumer_dead_letters(consumer_group,source_topic,source_partition,source_offset,
+    original_key,original_value,event_id,failure_type,attempts,replay_value)
+SELECT 'new-catalog-group',source_topic,source_partition,source_offset,
+    original_key,original_value,event_id,failure_type,attempts,replay_value
+FROM consumer_dead_letters WHERE consumer_group='blinkut-catalog-v1'
+    AND resolved_at IS NOT NULL AND replay_value IS NOT NULL;
+```
 
 ## Admission and waiting room
 
@@ -60,7 +101,7 @@ CorrelationFilter accepts a UUID X-Correlation-ID or creates one, echoes it, and
 
 Spring Boot emits Logstash-style JSON. Alloy selects application service containers in the Compose project and sends their logs to Loki. Prometheus scrapes the five private Actuator ports every five seconds. Grafana provisions the Blinkut dashboard and authenticated local access. RED metrics come from http.server.requests, while business counters distinguish successful reservations, sold-out, admission rejects, terminal checkout outcomes, payment decisions, refunds and compensation. The stock_conservation view accounts for the latest seed and confirmed quantities after its version so historical allocations cannot inflate sales. Consumer lag uses the Kafka client's maximum fetch lag gauge, so it can transiently differ from committed offset lag.
 
-The authenticated Python MCP service is read-only. Its five tools query bounded Prometheus and Loki windows, summarize checkout errors alongside the preceding window, and trace correlation IDs. It returns measured estimates and explicit uncertainty when telemetry is missing. Tokens and raw log bodies are excluded from tool results. On a VM, Grafana, Prometheus, Loki and MCP remain on loopback and are reached through SSH. Host Caddy terminates HTTPS and forwards the public evaluator paths to Nginx. Deployment and external throughput are pending.
+The authenticated Python MCP service is read-only. Its five tools query bounded Prometheus and Loki windows, summarize checkout errors alongside the preceding window, and trace correlation IDs. It returns measured estimates and explicit uncertainty when telemetry is missing. Tokens and raw log bodies are excluded from tool results. Host Caddy terminates HTTPS and Nginx forwards exact `/mcp` and `/ops/summary` paths, with a request limit, to the same bearer-protected MCP service. The summary returns a fixed ten-minute RED report for a whitelisted service. Evaluators get a private read-only bearer token. Grafana administration, Prometheus and Loki remain loopback-only. Deployment and external throughput are pending.
 
 ## Persisted event contracts
 
