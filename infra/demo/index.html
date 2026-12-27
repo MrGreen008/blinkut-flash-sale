@@ -1,30 +1,181 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Blinkut Flash Sale</title>
-<style>
-body{font:16px system-ui,sans-serif;max-width:900px;margin:2rem auto;padding:0 1rem;color:#17231b;background:#f6f8f6}
-header,section{background:white;padding:1.2rem;margin-bottom:1rem;border:1px solid #d7dfd7;border-radius:8px}
-h1,h2{margin-top:0} h1{color:#136c36} label{display:inline-flex;flex-direction:column;gap:.25rem;margin:.35rem 0.5rem .35rem 0}
-input,button{font:inherit;padding:.5rem;border:1px solid #a0aaa2;border-radius:4px}
-button{background:#166738;color:white;cursor:pointer;margin:.3rem .3rem .3rem 0} button:disabled{opacity:.5;cursor:default}
-table{width:100%;border-collapse:collapse} th,td{text-align:left;padding:.5rem;border-bottom:1px solid #ddd}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#edf2ee;padding:.7rem} a{color:#17683a}
-</style></head>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="theme-color" content="#10241e">
+    <title>Blinkut — Flash Sale</title>
+    <link rel="stylesheet" href="/vendor/bootstrap-5.3.9.min.css"
+          integrity="sha384-yEPZ7jP9S0QKiUQ0m3jjsO4ProIW7wvR9gXkI7JOGa2XVsw53Yke2bsdkBbjmmiX">
+    <link rel="stylesheet" href="/demo.css">
+    <script defer src="/vendor/bootstrap-5.3.9.min.js"
+            integrity="sha384-89aa4glufciPv46aKltztWQEmk+Tu9W2RhzXr6VcnUUEub7F8+06RcL2RYLCOHUq"></script>
+    <script defer src="/demo.js"></script>
+</head>
 <body>
-<header><h1>Blinkut Flash Sale</h1><p>Browse the event-driven stock projection, reserve inventory and follow a payment-backed order.</p>
-<nav><a href="/docs/catalog">Catalog API</a> · <a href="/docs/inventory">Inventory API</a> · <a href="/docs/checkout">Checkout API</a></nav></header>
-<section><h2>Service health</h2><button id="refresh-health">Refresh health</button><ul id="health" aria-live="polite"></ul></section>
-<section><h2>Evaluator setup</h2><p>Available only when evaluator setup is enabled. Create an isolated test allocation or paste a buyer token.</p>
-<label>Store <input id="store" value="demo-store"></label><label>Product <input id="product" value="festival-product"></label>
-<label>Stock <input id="stock" type="number" min="0" value="5"></label>
-<button id="setup">Seed test stock</button>
-<label>Buyer token <input id="token" type="password" autocomplete="off"></label></section>
-<section><h2>Catalog</h2><button id="browse">Read catalog</button>
-<table><thead><tr><th>Product</th><th>Available</th></tr></thead><tbody id="products"></tbody></table></section>
-<section><h2>Reservation and checkout</h2><label>Quantity <input id="qty" type="number" min="1" value="1"></label>
-<button id="reserve">Reserve</button><button id="checkout" disabled>Checkout</button>
-<button id="poll" disabled>Check order</button><pre id="result" role="status">Ready.</pre></section>
-<section><h2>Operations</h2><p>Grafana is available on the host's private port 3000 using the configured admin password.
-Use a private tunnel for remote access. MCP uses authenticated Streamable HTTP on private port 8000, path /mcp.
-Connect with the configured bearer token. The repository's docs/ai-ops.md describes the tools.</p></section>
-<script src="/demo.js"></script></body></html>
+<a class="visually-hidden-focusable skip-link" href="#catalog">Skip to catalog</a>
+<header class="site-header">
+    <nav class="navbar navbar-expand site-width" aria-label="Main navigation">
+        <a class="navbar-brand brand" href="/" aria-label="Blinkut home">
+            <span class="brand-mark" aria-hidden="true"></span>Blinkut<span class="brand-period">.</span>
+        </a>
+        <div class="navbar-nav ms-auto align-items-center">
+            <a class="nav-link d-none d-sm-block" href="#catalog">Catalog</a>
+            <a class="nav-link d-none d-sm-block" href="#system">System health</a>
+            <a class="nav-link" href="#resources">Resources</a>
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#setup-modal">Evaluator setup</button>
+        </div>
+    </nav>
+</header>
+<main class="site-width">
+    <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-copy">
+            <p class="eyebrow hero-label"><span class="accent-dot" aria-hidden="true"></span> Festival drop</p>
+            <h1 id="hero-title">Flash sale<span>.</span></h1>
+            <p class="hero-description">Explore store inventory, reserve a product, and follow your order from hold to confirmation.</p>
+            <a class="btn btn-hero" href="#catalog">Explore catalog <span aria-hidden="true">↓</span></a>
+        </div>
+        <div class="hero-art" aria-hidden="true">
+            <div class="orbit orbit-outer"></div><div class="orbit orbit-inner"></div>
+            <span class="spark spark-large">✦</span><span class="spark spark-small">✦</span>
+            <div class="parcel">
+                <div class="parcel-top"></div><div class="parcel-side"></div>
+                <div class="parcel-front"><span class="brand-mark"></span></div>
+            </div>
+        </div>
+    </section>
+
+    <section id="system" class="card health-panel" aria-labelledby="health-title">
+        <div class="health-heading">
+            <h2 id="health-title">System health</h2>
+            <p id="health-time" role="status" class="mb-0">Checking services…</p>
+        </div>
+        <ul id="health" aria-label="Service statuses" class="list-unstyled mb-0"></ul>
+        <button id="refresh-health" class="btn btn-sm btn-outline-secondary" type="button">Refresh</button>
+    </section>
+
+    <div class="row g-4 workspace">
+        <section id="catalog" class="col-lg-7 col-xl-8" aria-labelledby="catalog-title">
+            <div class="card work-card h-100">
+                <div class="card-body">
+                    <div class="section-heading">
+                        <div><p class="eyebrow">Inventory</p><h2 id="catalog-title">Store catalog</h2></div>
+                        <span class="section-icon" aria-hidden="true">▦</span>
+                    </div>
+                    <p class="section-description">Look up a store to see its latest projected availability.</p>
+                    <form id="catalog-form" class="catalog-form">
+                        <div class="flex-grow-1">
+                            <label class="form-label" for="store">Store ID</label>
+                            <input id="store" class="form-control" value="demo-store" maxlength="128" required>
+                        </div>
+                        <button id="browse" class="btn btn-outline-secondary" type="submit">Read catalog</button>
+                    </form>
+                    <p id="catalog-note" class="catalog-note small" role="status">Use evaluator setup to seed stock or enter a buyer token.</p>
+                    <div id="catalog-empty" class="catalog-empty">
+                        <span class="empty-icon" aria-hidden="true">▦</span>
+                        <h3 id="empty-title">Ready to browse</h3>
+                        <p id="empty-description" class="mb-0">Read the catalog to see products at this store.</p>
+                    </div>
+                    <div id="products" class="row g-3"></div>
+                </div>
+            </div>
+        </section>
+
+        <section id="purchase" class="col-lg-5 col-xl-4" aria-labelledby="purchase-title">
+            <div class="card work-card h-100">
+                <div class="card-body">
+                    <div class="section-heading">
+                        <div><p class="eyebrow">Order flow</p><h2 id="purchase-title">Reservation &amp; checkout</h2></div>
+                    </div>
+                    <div id="order-progress" class="progress lifecycle-progress" role="progressbar" aria-label="Checkout progress" aria-valuemin="0" aria-valuemax="3" aria-valuenow="0">
+                        <div id="order-bar" class="progress-bar"></div>
+                    </div>
+                    <ol class="lifecycle list-unstyled">
+                        <li id="step-reserve" aria-current="step">Reservation</li>
+                        <li id="step-pay">Payment</li>
+                        <li id="step-outcome">Outcome</li>
+                    </ol>
+                    <form id="reserve-form" class="row g-2 align-items-end">
+                        <div class="col">
+                            <label class="form-label" for="product">Product ID</label>
+                            <input id="product" class="form-control" value="festival-product" maxlength="128" required>
+                        </div>
+                        <div class="col-auto qty-field">
+                            <label class="form-label" for="qty">Quantity</label>
+                            <input id="qty" class="form-control" type="number" min="1" max="2147483647" value="1" required>
+                        </div>
+                        <div class="col-12"><button id="reserve" class="btn btn-primary w-100" type="submit">Reserve stock</button></div>
+                    </form>
+                    <div class="checkout-actions">
+                        <button id="checkout" class="btn btn-outline-secondary" type="button" disabled>Checkout</button>
+                        <button id="poll" class="btn btn-outline-secondary" type="button" disabled>Check order</button>
+                    </div>
+                    <div id="result" class="alert alert-light order-feedback mb-0" role="status">Reserve stock to start your order.</div>
+                    <details id="order-details" class="order-details" hidden>
+                        <summary>Transaction details</summary>
+                        <dl id="transaction-fields" class="mb-0"></dl>
+                    </details>
+                </div>
+            </div>
+        </section>
+    </div>
+
+    <section id="resources" class="resources" aria-labelledby="resources-title">
+        <h2 id="resources-title">Developer resources</h2>
+        <div class="row g-3">
+            <div class="col-md-7">
+                <div class="card resource-card h-100"><div class="card-body">
+                    <h3>API reference</h3>
+                    <p>Open the Swagger-generated OpenAPI specs for each service.</p>
+                    <div class="resource-links">
+                        <a href="/docs/catalog" target="_blank" rel="noopener">Catalog <span aria-hidden="true">↗</span></a>
+                        <a href="/docs/inventory" target="_blank" rel="noopener">Inventory <span aria-hidden="true">↗</span></a>
+                        <a href="/docs/checkout" target="_blank" rel="noopener">Checkout <span aria-hidden="true">↗</span></a>
+                    </div>
+                </div></div>
+            </div>
+            <div class="col-md-5">
+                <div class="card resource-card h-100"><div class="card-body">
+                    <h3>AI Ops</h3>
+                    <p>Trace checkout errors and inspect service telemetry through the authenticated, read-only MCP tools.</p>
+                    <a href="https://github.com/MrGreen008/blinkut-flash-sale/blob/dev/docs/ai-ops.md" target="_blank" rel="noopener">Open AI Ops guide <span aria-hidden="true">↗</span></a>
+                </div></div>
+            </div>
+        </div>
+    </section>
+</main>
+<footer class="site-width site-footer"><span class="brand">Blinkut<span class="brand-period">.</span></span><span>Flash sale workspace</span></footer>
+
+<div class="modal fade" id="setup-modal" tabindex="-1" aria-labelledby="setup-title" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 id="setup-title" class="modal-title fs-5">Evaluator setup</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <form id="setup-form">
+                    <p class="section-description">Seed an isolated store and product when the evaluator endpoint is enabled.</p>
+                    <div class="row g-3">
+                        <div class="col-sm-6"><label class="form-label" for="seed-store">Store ID</label>
+                            <input id="seed-store" class="form-control" maxlength="128" required></div>
+                        <div class="col-sm-6"><label class="form-label" for="seed-product">Product ID</label>
+                            <input id="seed-product" class="form-control" maxlength="128" required></div>
+                        <div class="col-12"><label class="form-label" for="stock">Test stock</label>
+                            <input id="stock" class="form-control" type="number" min="0" max="2147483647" value="5" required></div>
+                    </div>
+                    <button id="setup" class="btn btn-primary mt-3" type="submit">Seed test stock</button>
+                </form>
+                <hr>
+                <form id="token-form" autocomplete="off">
+                    <label class="form-label" for="token">Existing buyer token</label>
+                    <input id="token" class="form-control" type="password" autocomplete="off" spellcheck="false" required>
+                    <button id="use-token" class="btn btn-outline-secondary mt-3" type="submit">Use buyer token</button>
+                </form>
+                <p id="setup-feedback" class="alert alert-danger mt-3 mb-0" role="status" hidden></p>
+            </div>
+        </div>
+    </div>
+</div>
+</body>
+</html>
