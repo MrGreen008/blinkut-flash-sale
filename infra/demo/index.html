@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="theme-color" content="#10241e">
     <title>Blinkut — Flash Sale</title>
+    <script src="/theme.js"></script>
     <link rel="stylesheet" href="/vendor/bootstrap-5.3.9.min.css"
           integrity="sha384-yEPZ7jP9S0QKiUQ0m3jjsO4ProIW7wvR9gXkI7JOGa2XVsw53Yke2bsdkBbjmmiX">
     <link rel="stylesheet" href="/demo.css">
@@ -22,8 +23,10 @@
         <div class="navbar-nav ms-auto align-items-center">
             <a class="nav-link d-none d-sm-block" href="#catalog">Catalog</a>
             <a class="nav-link d-none d-sm-block" href="#system">System health</a>
-            <a class="nav-link" href="#resources">Resources</a>
+            <a class="nav-link d-none d-md-block" href="#resources">Resources</a>
+            <a class="nav-link" href="/ai-ops">AI Ops</a>
             <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#setup-modal">Evaluator setup</button>
+            <button id="theme-toggle" class="btn btn-sm btn-outline-secondary theme-toggle" type="button" aria-label="Dark mode" aria-pressed="false"><span aria-hidden="true">☾</span></button>
         </div>
     </nav>
 </header>
@@ -48,35 +51,46 @@
     <section id="system" class="card health-panel" aria-labelledby="health-title">
         <div class="health-heading">
             <h2 id="health-title">System health</h2>
+            <span class="small text-body-secondary">Auto-refresh · 5 min</span>
             <p id="health-time" role="status" class="mb-0">Checking services…</p>
         </div>
         <ul id="health" aria-label="Service statuses" class="list-unstyled mb-0"></ul>
         <button id="refresh-health" class="btn btn-sm btn-outline-secondary" type="button">Refresh</button>
     </section>
 
+    <section class="card buyer-panel" aria-labelledby="buyer-title">
+        <div><h2 id="buyer-title">Buyer access</h2><p id="buyer-status" class="mb-0" role="status">Not authenticated</p></div>
+        <p id="buyer-identity" class="small text-body-secondary mb-0" hidden></p>
+        <button id="copy-buyer" class="btn btn-sm btn-outline-secondary" type="button" disabled>Copy buyer token</button>
+        <span id="buyer-copy-feedback" class="visually-hidden" role="status"></span>
+    </section>
+
+    <p id="seed-success" class="alert alert-success mt-3 mb-0" role="status" hidden></p>
     <div class="row g-4 workspace">
         <section id="catalog" class="col-lg-7 col-xl-8" aria-labelledby="catalog-title">
             <div class="card work-card h-100">
                 <div class="card-body">
                     <div class="section-heading">
                         <div><p class="eyebrow">Inventory</p><h2 id="catalog-title">Store catalog</h2></div>
-                        <span class="section-icon" aria-hidden="true">▦</span>
+                        <button class="btn btn-sm btn-outline-secondary section-toggle" type="button" aria-controls="catalog-panel" aria-expanded="true">Collapse</button>
                     </div>
-                    <p class="section-description">Look up a store to see its latest projected availability.</p>
-                    <form id="catalog-form" class="catalog-form">
-                        <div class="flex-grow-1">
-                            <label class="form-label" for="store">Store ID</label>
-                            <input id="store" class="form-control" value="demo-store" maxlength="128" required>
+                    <div id="catalog-panel">
+                        <p class="section-description">Look up a store to see its latest projected availability.</p>
+                        <form id="catalog-form" class="catalog-form">
+                            <div class="flex-grow-1">
+                                <label class="form-label" for="store">Store ID</label>
+                                <input id="store" class="form-control" value="demo-store" maxlength="128" required>
+                            </div>
+                            <button id="browse" class="btn btn-outline-secondary" type="submit">Read catalog</button>
+                        </form>
+                        <p id="catalog-note" class="catalog-note small" role="status">Use evaluator setup to seed stock or enter a buyer token.</p>
+                        <div id="catalog-empty" class="catalog-empty">
+                            <span class="empty-icon" aria-hidden="true">▦</span>
+                            <h3 id="empty-title">Ready to browse</h3>
+                            <p id="empty-description" class="mb-0">Read the catalog to see products at this store.</p>
                         </div>
-                        <button id="browse" class="btn btn-outline-secondary" type="submit">Read catalog</button>
-                    </form>
-                    <p id="catalog-note" class="catalog-note small" role="status">Use evaluator setup to seed stock or enter a buyer token.</p>
-                    <div id="catalog-empty" class="catalog-empty">
-                        <span class="empty-icon" aria-hidden="true">▦</span>
-                        <h3 id="empty-title">Ready to browse</h3>
-                        <p id="empty-description" class="mb-0">Read the catalog to see products at this store.</p>
+                        <div id="products" class="row g-3"></div>
                     </div>
-                    <div id="products" class="row g-3"></div>
                 </div>
             </div>
         </section>
@@ -87,34 +101,51 @@
                     <div class="section-heading">
                         <div><p class="eyebrow">Order flow</p><h2 id="purchase-title">Reservation &amp; checkout</h2></div>
                     </div>
-                    <div id="order-progress" class="progress lifecycle-progress" role="progressbar" aria-label="Checkout progress" aria-valuemin="0" aria-valuemax="3" aria-valuenow="0">
-                        <div id="order-bar" class="progress-bar"></div>
+                    <div class="section-heading subheading">
+                        <h3>Inventory reservation</h3>
+                        <button class="btn btn-sm btn-outline-secondary section-toggle" type="button" aria-controls="inventory-panel" aria-expanded="true">Collapse</button>
                     </div>
-                    <ol class="lifecycle list-unstyled">
-                        <li id="step-reserve" aria-current="step">Reservation</li>
-                        <li id="step-pay">Payment</li>
-                        <li id="step-outcome">Outcome</li>
-                    </ol>
-                    <form id="reserve-form" class="row g-2 align-items-end">
-                        <div class="col">
-                            <label class="form-label" for="product">Product ID</label>
-                            <input id="product" class="form-control" value="festival-product" maxlength="128" required>
-                        </div>
-                        <div class="col-auto qty-field">
-                            <label class="form-label" for="qty">Quantity</label>
-                            <input id="qty" class="form-control" type="number" min="1" max="2147483647" value="1" required>
-                        </div>
-                        <div class="col-12"><button id="reserve" class="btn btn-primary w-100" type="submit">Reserve stock</button></div>
-                    </form>
-                    <div class="checkout-actions">
-                        <button id="checkout" class="btn btn-outline-secondary" type="button" disabled>Checkout</button>
-                        <button id="poll" class="btn btn-outline-secondary" type="button" disabled>Check order</button>
+                    <div id="inventory-panel">
+                        <form id="reserve-form" class="row g-2 align-items-end">
+                            <div class="col">
+                                <label class="form-label" for="product">Product ID</label>
+                                <input id="product" class="form-control" value="festival-product" maxlength="128" required>
+                            </div>
+                            <div class="col-auto qty-field">
+                                <label class="form-label" for="qty">Quantity</label>
+                                <input id="qty" class="form-control" type="number" min="1" max="2147483647" value="1" required>
+                            </div>
+                            <div class="col-12"><button id="reserve" class="btn btn-primary w-100" type="submit">Reserve stock</button></div>
+                        </form>
                     </div>
-                    <div id="result" class="alert alert-light order-feedback mb-0" role="status">Reserve stock to start your order.</div>
-                    <details id="order-details" class="order-details" hidden>
-                        <summary>Transaction details</summary>
-                        <dl id="transaction-fields" class="mb-0"></dl>
+                    <div class="section-heading subheading">
+                        <h3>Checkout</h3>
+                        <button class="btn btn-sm btn-outline-secondary section-toggle" type="button" aria-controls="checkout-panel" aria-expanded="true">Collapse</button>
+                    </div>
+                    <div id="checkout-panel">
+                        <div id="order-progress" class="progress lifecycle-progress" role="progressbar" aria-label="Checkout progress" aria-valuemin="0" aria-valuemax="3" aria-valuenow="0">
+                            <div id="order-bar" class="progress-bar"></div>
+                        </div>
+                        <ol class="lifecycle list-unstyled">
+                            <li id="step-reserve" aria-current="step">Reservation</li>
+                            <li id="step-pay">Payment</li>
+                            <li id="step-outcome">Outcome</li>
+                        </ol>
+                        <div class="checkout-actions">
+                            <button id="checkout" class="btn btn-outline-secondary" type="button" disabled>Checkout</button>
+                            <button id="poll" class="btn btn-outline-secondary" type="button" disabled>Check order</button>
+                        </div>
+                        <div id="result" class="alert alert-light order-feedback mb-0" role="status">Reserve stock to start your order.</div>
+                        <details id="order-details" class="order-details" hidden>
+                            <summary>Transaction details</summary>
+                            <dl id="transaction-fields" class="mb-0"></dl>
+                        </details>
+                    </div>
+                    <details id="last-order" class="order-details" hidden>
+                        <summary>Last completed order</summary>
+                        <dl id="last-order-fields" class="mb-0"></dl>
                     </details>
+                    <span id="copy-feedback" class="visually-hidden" role="status"></span>
                 </div>
             </div>
         </section>
@@ -138,6 +169,7 @@
                 <div class="card resource-card h-100"><div class="card-body">
                     <h3>AI Ops</h3>
                     <p>Trace checkout errors and inspect service telemetry through the authenticated, read-only MCP tools.</p>
+                    <a href="/ai-ops" class="me-3">Open AI Ops console</a>
                     <a href="https://github.com/MrGreen008/blinkut-flash-sale/blob/dev/docs/ai-ops.md" target="_blank" rel="noopener">Open AI Ops guide <span aria-hidden="true">↗</span></a>
                 </div></div>
             </div>
@@ -169,7 +201,8 @@
                 <hr>
                 <form id="token-form" autocomplete="off">
                     <label class="form-label" for="token">Existing buyer token</label>
-                    <input id="token" class="form-control" type="password" autocomplete="off" spellcheck="false" required>
+                    <p class="small text-body-secondary" id="buyer-help">Evaluator setup issues a temporary JWT credential. If you already have one, paste it here and select Use buyer token to verify it against the catalog API.</p>
+                    <input id="token" aria-describedby="buyer-help" class="form-control" type="password" autocomplete="off" spellcheck="false" required>
                     <button id="use-token" class="btn btn-outline-secondary mt-3" type="submit">Use buyer token</button>
                 </form>
                 <p id="setup-feedback" class="alert alert-danger mt-3 mb-0" role="status" hidden></p>
