@@ -27,7 +27,9 @@ The stock_conservation view groups the latest allocation, available units, activ
 
 With Docker k6, run on the Compose network and use BASE_URL=http://gateway, mounting only the load directory at /scripts. The evaluator hooks and issued tokens are used unchanged.
 
-## Public deployment runbook (pending authorized VM)
+<a id="public-deployment-runbook-pending-authorized-vm"></a>
+
+## Public deployment runbook
 
 Run from a separate client with k6 installed to avoid competing with the server for CPU. Substitute the authorized HTTPS domain. Confirm that all five health routes are UP and the manual purchase in README settles to CONFIRMED first. Use distinct stores (the default IDs are timestamped). Start at the small settings below. If thresholds, health, latency or conservation deteriorate, stop and investigate before escalating.
 
@@ -51,4 +53,4 @@ free -h
 df -h
 ```
 
-Record request total/rate, p95, expected 409 and 429, unexpected errors, successful reservations, confirmed/failed orders, test runtime, server specs and authoritative seeded/available/active/confirmed/difference/oversold values in [local-validation.md](../docs/local-validation.md) under a separate deployed-results heading. In workflow mode verify at least one order confirmed and inspect any failed or unsettled order. A pure reserve-only run can show outstanding holds before TTL returns them to the available pool. Public M6 remains partial until actual deployed measurements are recorded.
+Record request total/rate, p95, expected 409 and 429, unexpected errors, successful reservations, confirmed/failed orders, test runtime, server specs and authoritative seeded/available/active/confirmed/difference/oversold values. In workflow mode verify at least one order confirmed and inspect any failed or unsettled order. A pure reserve-only run can show outstanding holds before TTL returns them to the available pool. [Initial deployed measurements](../docs/traceability.md#public-deployment-evidence) are recorded. M6 remains partial until the production stock-conservation audit is recorded.

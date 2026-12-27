@@ -30,3 +30,9 @@ Codex fast-forwarded the existing release feature branch from merged dev, checke
 ### Final OCI patch
 
 The user selected OCI Always Free Ampere A1 and authorized the feature-branch patch. Codex inspected exact image manifests, replaced only the incompatible Java runtime base, implemented owner-local dead-letter quarantine and in-place replay, exposed the authenticated read-only MCP and RED summary through the gateway, and updated deployment/operator instructions. Existing application dependency versions were preserved. Local regression and focused replay results, dependency-download failures and the scope of ARM verification are recorded in [local-validation.md](local-validation.md). No cloud resources were created.
+
+## Final frontend and submission
+
+Codex helped implement the Bootstrap frontend and verified themes, checkout, OpenAPI, AI Ops and responsive layouts in a local browser. The [UI report](ui-verification.md) records the 25 acceptance checks. The operator independently verified the live deployment.
+
+For final submission documentation, Codex checked Compose routes, Flyway ownership and constraints, GitHub metadata, and reachable Git history for credentials. It documented the architecture, data model, design trade-offs and measured test limits. The final production checks used the public HTTP endpoints without changing production data or infrastructure. See [public evidence](traceability.md#public-deployment-evidence).

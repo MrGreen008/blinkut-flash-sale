@@ -1,4 +1,51 @@
-# Service boundaries
+# Blinkut architecture
+
+## Deployment and request flow
+
+The [Oracle Cloud deployment](https://blinkut-flash-sale.duckdns.org) runs the Docker Compose production configuration. Caddy terminates HTTPS on the host and forwards traffic to the loopback Nginx gateway. The gateway serves the Blinkut dashboard and AI Ops console and proxies the documented API, health and OpenAPI routes. The deployed application revision reported by the operator is `b079ca3474db73d333520b879bbe4c3b1dfdd997`. Availability checks are point-in-time evidence. See the [README](README.md) for the competition availability window and measured load-test limits.
+
+```mermaid
+flowchart LR
+    Client["Buyer browser or evaluator"] -->|HTTPS| Caddy["Caddy · TLS termination"]
+    Caddy -->|Loopback HTTP| Gateway["Nginx · UI and public gateway"]
+
+    subgraph Stack["Blinkut Docker Compose network"]
+        Gateway -->|Catalog reads| Catalog["Spring Boot · Catalog"]
+        Gateway -->|Setup and reservations| Inventory["Spring Boot · Inventory"]
+        Gateway -->|Checkout, orders and webhook| Checkout["Spring Boot · Checkout"]
+        Gateway -. Public health .-> Payment["Spring Boot · Payment"]
+        Gateway -. Public health .-> Notification["Spring Boot · Notification"]
+        Gateway -->|Bearer-protected MCP and summary| MCP["Python · MCP"]
+
+        Checkout -->|Authenticated hold checks and transitions| Inventory
+        Checkout -->|Authenticated charge and cancel| Payment
+        Payment -->|Signed HTTP callback| Checkout
+
+        Catalog -->|Catalog database| Pg[("PostgreSQL · five owner databases")]
+        Inventory -->|Inventory database| Pg
+        Checkout -->|Checkout database| Pg
+        Payment -->|Payment database| Pg
+        Notification -->|Notification database| Pg
+        Catalog -->|Versioned read cache| Redis[("Redis")]
+        Inventory -->|Admission and waiting room| Redis
+
+        Inventory -->|Inventory outbox| Broker[("Redpanda · keyed topics")]
+        Checkout -->|Checkout outbox| Broker
+        Payment -->|Payment outbox| Broker
+        Broker -->|Inventory snapshots| Catalog
+        Broker -->|Checkout transitions| Notification
+
+        Prom["Prometheus"] -->|Scrapes Actuator| Catalog & Inventory & Checkout & Payment & Notification
+        Alloy["Alloy"] -->|Reads Docker logs| Catalog & Inventory & Checkout & Payment & Notification
+        Alloy -->|Pushes structured logs| Loki["Loki"]
+        Grafana["Grafana · private dashboards"] -->|Queries metrics| Prom
+        Grafana -->|Queries logs| Loki
+        MCP -->|Read-only metrics queries| Prom
+        MCP -->|Read-only log queries| Loki
+    end
+```
+
+### Service boundaries
 
 The gateway forwards public contract paths, selected health/OpenAPI endpoints and the static demonstration page. Clients present short-lived HS256 JWTs issued by the gated inventory setup. Catalog, checkout and inventory share a verification key, so each must be trusted as an issuer. Checkout calls inventory and payment using a separate opaque bearer token. The webhook has its own HMAC secret. Keep all three distinct. Private service ports are bound to loopback for development.
 
@@ -13,6 +60,30 @@ Each service runs Flyway against its own database and non-superuser role. Sharin
 | Notification | Processed event IDs and mock delivery records | Durable demonstration sink |
 
 Redpanda offers Kafka-compatible keyed partitions and offset replay with a single local broker process. PostgreSQL remains the authoritative writer. Redpanda stores acknowledged copies of the outbox events for independent consumers.
+
+## Data model
+
+The ER diagram shows the main workflow entities. Solid relationships represent foreign keys within one owner database. Dotted relationships compare identifiers across database boundaries and are enforced by the service protocol or projection rules.
+
+```mermaid
+erDiagram
+    INVENTORY_STOCK ||--o{ INVENTORY_RESERVATION : "same-database stock FK"
+    INVENTORY_RESERVATION ||..o| CHECKOUT_ORDER : "logical reservation ID"
+    CHECKOUT_ORDER ||..o| PAYMENT_CHARGE : "logical order ID"
+    CHECKOUT_ORDER ||..o| NOTIFICATION_RECORD : "logical terminal order ID"
+    INVENTORY_STOCK ||..o| CATALOG_PRODUCT : "projected store and product key"
+    NOTIFICATION_PROCESSED_EVENT ||--o| NOTIFICATION_RECORD : "same-database event FK"
+```
+
+| Owner database | Principal tables and constraints |
+| --- | --- |
+| Inventory | `stock` is keyed by `(store_id, product_id)`, with positive versions and `0 ≤ available ≤ seeded`. `reservations` references that key, requires positive quantity and a valid lifecycle status, and makes a supplied request key unique per buyer. An expiry index targets active holds. |
+| Checkout | `orders` stores one order per reservation ID and one order per buyer/request key. Status, deadline and next-attempt fields drive the durable saga. |
+| Payment | `charges` is keyed by order ID and constrains simulated payment status. A due-date index supports webhook retries. |
+| Catalog | `products` is keyed by store/product and stores projected availability and version. `processed_events` deduplicates events and `store_generations` versions cached store reads. |
+| Notification | `processed_events` deduplicates checkout records. `notifications` has a unique event foreign key and at most one terminal delivery record per order. |
+
+Inventory, Checkout and Payment each own an `outbox` with unique event IDs and unique aggregate/version pairs. Catalog and Notification each own a `consumer_dead_letters` table keyed by consumer group and source coordinates. Buyer IDs are JWT subjects stored with reservations and orders. Evaluator token issuance creates no shared user table.
 
 ## Notification worker
 
@@ -101,7 +172,7 @@ CorrelationFilter accepts a UUID X-Correlation-ID or creates one, echoes it, and
 
 Spring Boot emits Logstash-style JSON. Alloy selects application service containers in the Compose project and sends their logs to Loki. Prometheus scrapes the five private Actuator ports every five seconds. Grafana provisions the Blinkut dashboard and authenticated local access. RED metrics come from http.server.requests, while business counters distinguish successful reservations, sold-out, admission rejects, terminal checkout outcomes, payment decisions, refunds and compensation. The stock_conservation view accounts for the latest seed and confirmed quantities after its version so historical allocations cannot inflate sales. Consumer lag uses the Kafka client's maximum fetch lag gauge, so it can transiently differ from committed offset lag.
 
-The authenticated Python MCP service is read-only. Its five tools query bounded Prometheus and Loki windows, summarize checkout errors alongside the preceding window, and trace correlation IDs. It returns measured estimates and explicit uncertainty when telemetry is missing. Tokens and raw log bodies are excluded from tool results. Host Caddy terminates HTTPS and Nginx forwards exact `/mcp` and `/ops/summary` paths, with a request limit, to the same bearer-protected MCP service. The summary returns a fixed ten-minute RED report for a whitelisted service. Evaluators get a private read-only bearer token. Grafana administration, Prometheus and Loki remain loopback-only. Deployment and external throughput are pending.
+The authenticated Python MCP service is read-only. Its five tools query bounded Prometheus and Loki windows, summarize checkout errors alongside the preceding window, and trace correlation IDs. It returns measured estimates and explicit uncertainty when telemetry is missing. Tokens and raw log bodies are excluded from tool results. Host Caddy terminates HTTPS and Nginx forwards exact `/mcp` and `/ops/summary` paths, with a request limit, to the same bearer-protected MCP service. The summary returns a fixed ten-minute RED report for a whitelisted service. Evaluators get a private read-only bearer token. Grafana administration, Prometheus and Loki remain loopback-only.
 
 ## Persisted event contracts
 
@@ -116,3 +187,14 @@ Each producer owns an outbox. Every row has event_id (UUID), aggregate_key (text
 These rows support reconstructing catalog availability from product snapshots. Slot 2 publishes existing outboxes to blinkut.inventory.v1, blinkut.checkout.v1 and blinkut.payment.v1. The envelope contains event_id, producer, event_type, schema_version (1), aggregate_key, version, occurred_at, correlation_id and payload. JSON array text is the inventory partition key. Partition count stays fixed to preserve key ordering. The topic initializer configures three partitions and unlimited time retention for reconstruction. Monitor disk usage on the single broker.
 
 OutboxPublisher processes twenty rows per tick, one short database transaction per send. A transaction-scoped advisory lock serializes publishers in the same database. The oldest unpublished version gates every aggregate; unrelated aggregates can proceed while a failed row waits for next_attempt. Kafka all-acks and idempotent producer retries protect a producer session. Publication is at least once: a process can die after Kafka acknowledges and before PostgreSQL commits published_at. Retrying the same event_id is expected. HTTP callbacks have separate durable delivery state.
+
+## Architectural trade-offs
+
+| Decision | Benefit | Cost or limit |
+| --- | --- | --- |
+| PostgreSQL conditional stock updates and owner-local transactions | A single authoritative allocation governs concurrent reservations and expiry. | A hot store/product row serializes writes. Separate owner databases share one PostgreSQL cluster and its failure domain. |
+| CQRS projection and generation-based Redis cache | Catalog reads remain independent of the inventory service and can fall back to the projection database. | Availability is eventually consistent. A catalog snapshot can be stale while a reservation is verified against inventory. |
+| Transactional outbox and keyed Redpanda partitions | Atomic state/event writes, ordered snapshots and replay. | Publication is at least once, so receivers deduplicate. A poisoned record can block its consumer group until repair, and the single broker relies on local disk durability. |
+| Durable HTTP saga and mock payment | Idempotent steps and leases support retry and compensation after process loss. | Partner outages can delay settlement. Scheduled batches favor simplicity, and the mock exercises no real payment processor. |
+| Redis admission and bounded waiting | Caps limit queue and connection pressure before hot-row contention. | Admission fails closed when Redis is unavailable, even when authoritative inventory still has stock. |
+| Single-host Compose and read-only operational tools | A small footprint and reproducible deployment with bounded support queries. | VM failure affects the stack. Scraped metrics are estimates, and correlated logs provide incident evidence without establishing causality by themselves. |

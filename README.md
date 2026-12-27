@@ -1,10 +1,12 @@
 # Blinkut Flash Sale
 
-Java 17 · Spring Boot 3 · PostgreSQL · Maven. [Competition brief](docs/requirements.md) · [Architecture](ARCHITECTURE.md) · [Slot 2 plan](docs/slot-2-plan.md) · [Evidence](docs/traceability.md) · [AI usage](docs/ai-usage.md) · [Slot 2 handoff](SLOT_2_HANDOFF.md).
+Java 17 · Spring Boot 3 · PostgreSQL · Maven. [Competition brief](docs/requirements.md) · [Architecture](ARCHITECTURE.md) · [Feature status and evidence](docs/traceability.md) · [AI usage log](docs/ai-usage.md).
+
+[Live application](https://blinkut-flash-sale.duckdns.org/) · [AI Ops console](https://blinkut-flash-sale.duckdns.org/ai-ops) · OpenAPI for [Catalog](https://blinkut-flash-sale.duckdns.org/docs/catalog), [Inventory](https://blinkut-flash-sale.duckdns.org/docs/inventory) and [Checkout](https://blinkut-flash-sale.duckdns.org/docs/checkout).
 
 Blinkut implements a festival-sale backend with expiring stock holds, a durable checkout saga, an independently readable catalog and operational telemetry. Five Spring Boot services communicate by authenticated HTTP and Redpanda events. See the [technical walkthrough](WALKTHROUGH_GUIDE.md) for the purchase lifecycle and interview preparation.
 
-M1–M5 and M7 have local verification evidence, as do G1 (consumer recovery) and G2 (owner-local dead-letter quarantine and controlled replay). M6 has local k6 measurements and conservation audits, with public deployment and deployed testing pending. See the [current requirement assessment](docs/traceability.md) and [measured results](docs/local-validation.md).
+M1–M5 and M7 have local verification evidence, as do G1 (consumer recovery) and G2 (owner-local dead-letter quarantine and controlled replay). Initial deployed k6 runs are recorded alongside the local tests. M6 evidence is partial because the authoritative production stock-conservation audit has not been recorded. See the [measured production results and limits](docs/traceability.md#public-deployment-evidence).
 
 AI assistance covered implementation, targeted review, local verification and documentation. The [AI usage log](docs/ai-usage.md) records the work and its verification per checkpoint. Kubernetes, nearest-store fulfillment and restock suggestions are outside the implemented release scope.
 
@@ -12,7 +14,7 @@ AI assistance covered implementation, targeted review, local verification and do
 
 Run `mvn clean verify` with Java 17+, Maven 3.9 and Docker Desktop or Docker Engine available. Testcontainers uses real PostgreSQL 17, Redpanda, Redis and temporary secrets. Run `python -m unittest discover -s ops-mcp -v` for the AI ops unit tests.
 
-Copy `.env.example` to `.env`. Generate a different random value for every password, JWT_SECRET, INTERNAL_TOKEN, WEBHOOK_SECRET and MCP_TOKEN. Use at least 32 random bytes encoded as hex. Keep the file private. For competition deployment only, supply the prescribed webhook value from the original brief through WEBHOOK_SECRET. The literal is intentionally omitted from Git. Set EVAL_ENABLED=true only in an isolated evaluator environment.
+Copy [`.env.example`](.env.example) to `.env`. Populate `POSTGRES_PASSWORD`, `CATALOG_PASSWORD`, `INVENTORY_PASSWORD`, `CHECKOUT_PASSWORD`, `PAYMENT_PASSWORD`, `NOTIFICATION_PASSWORD`, `GRAFANA_ADMIN_PASSWORD`, `JWT_SECRET`, `INTERNAL_TOKEN`, `WEBHOOK_SECRET` and `MCP_TOKEN`. Use distinct random values of at least 32 bytes encoded as hex for local testing. For the competition deployment, set `WEBHOOK_SECRET` privately to the value prescribed in the brief. Keep `.env` private and enable `EVAL_ENABLED=true` only in an isolated evaluator environment.
 
 Run `docker compose up --build -d` then `docker compose ps`. The public API and demonstration page are at http://localhost:8080. Service health and OpenAPI links are on the landing page. The default stack includes PostgreSQL, Redpanda, Redis, Prometheus, Grafana, Loki, Alloy and MCP. PostgreSQL initializes roles and databases on first volume creation only.
 
@@ -50,7 +52,9 @@ Additional app environment settings include OUTBOX_RETRY_MS (1000), OUTBOX_POLL_
 
 ## Oracle Cloud Always Free deployment
 
-Deployment is pending manual OCI provisioning and DNS. In the OCI Console, select the tenancy home region, an Always Free-eligible `VM.Standard.A1.Flex` shape, 2 OCPUs, 12 GB RAM, Canonical Ubuntu 24.04 LTS **aarch64** (if available and eligible), and an approximately 80 GB boot volume. Use a public subnet with an internet gateway, a public IPv4 address and an SSH public key. Check that existing tenancy resources and the requested configuration fit the Always Free quotas before creating the instance. Oracle currently provides 1,500 A1 OCPU-hours and 9,000 GB-hours per month, plus 200 GB of free block storage per tenancy. The selected shape fits a full 31-day month when it is the only A1 allocation. Availability depends on regional capacity. OCI may reclaim idle free instances, so keep backups and inspect the instance status throughout the required availability period ending January 31, 2027. [OCI Free Tier](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) · [Platform images](https://docs.oracle.com/en-us/iaas/Content/Compute/References/images.htm).
+The [production application](https://blinkut-flash-sale.duckdns.org/) is deployed on Oracle Cloud at application revision `b079ca3474db73d333520b879bbe4c3b1dfdd997`, as reported by the operator. Read-only submission checks reached the homepage, AI Ops console, all five service health endpoints and all three OpenAPI documents. The competition requires continued availability through January 31, 2027. These checks establish current availability.
+
+The steps below are a reference installation for a fresh Ampere A1 host. For that profile, select an eligible Ubuntu 24.04 LTS **aarch64** image, a public subnet and IPv4 address, and an SSH public key. Check regional capacity, tenancy quotas and instance eligibility before provisioning. Keep backups and monitor the existing VM throughout the required availability window. [OCI Free Tier](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) · [Platform images](https://docs.oracle.com/en-us/iaas/Content/Compute/References/images.htm).
 
 From Windows PowerShell, create a key if needed, upload only its `.pub` file to OCI at provisioning, then connect. Substitute your actual public IP and key path.
 
@@ -94,7 +98,7 @@ sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plug
 sudo systemctl enable --now docker
 sudo docker compose version
 sudo docker info --format '{{.Architecture}}'
-git clone --branch feature/slot-3-hardening https://github.com/MrGreen008/blinkut-flash-sale.git
+git clone --branch main https://github.com/MrGreen008/blinkut-flash-sale.git
 cd blinkut-flash-sale
 umask 077
 cp .env.example .env
@@ -176,7 +180,17 @@ The database and broker have named persistent volumes. Docker restart policies r
 | POST `/api/payments/webhook` | X-Signature HMAC |
 | GET `/api/orders/{id}` | Buyer JWT |
 
-The flash sale UI uses evaluator-issued buyer tokens. Open `/` and use **Evaluator setup** to seed a test allocation when setup is enabled, or paste an existing buyer token. The UI keeps the token in page memory and displays availability from the catalog projection. Inventory verifies stock at reservation time. **Developer resources** links to the three OpenAPI schemas and the AI Ops guide. Open `/ai-ops` to run the existing read-only MCP tools with a separately issued MCP token.
+The flash sale UI uses evaluator-issued buyer tokens. Open `/` and use **Evaluator setup** to seed a test allocation when setup is enabled, or paste an existing buyer token. Alternatively, use `POST /api/eval/setup` as shown in the [local walkthrough](#local-walkthrough) and send the returned buyer JWT as a bearer credential for catalog, reservation, checkout and order requests. The UI keeps it in page memory. Inventory verifies projected availability at reservation time.
+
+The [AI Ops console](https://blinkut-flash-sale.duckdns.org/ai-ops) uses a separate, privately issued MCP bearer token for `/mcp` and `/ops/summary`. A buyer JWT is for purchase requests. Evaluators obtain MCP credentials from the operator and can use the browser console or an MCP-compatible client. See [authentication, parameters and examples](docs/ai-ops.md).
+
+| MCP tool | Function |
+| --- | --- |
+| `get_service_metrics` | Service request, error and duration metrics |
+| `search_service_logs` | Bounded search over sanitized service logs |
+| `trace_correlation_id` | Correlated log records across services |
+| `get_consumer_lag` | Maximum consumer fetch lag over a bounded window |
+| `analyze_checkout_errors` | Checkout incident window versus preceding baseline, with supporting evidence |
 
 The gateway serves pinned Bootstrap 5.3.9 assets from the repository, so the UI needs no frontend build or runtime CDN. See the [frontend verification and gateway rollout steps](docs/ui-verification.md).
 
