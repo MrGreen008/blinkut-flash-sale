@@ -695,4 +695,7 @@ renderHealth();
 byId('refresh-health').addEventListener('click', refreshHealth);
 refreshHealth();
 setInterval(refreshHealth, 300000);
+for (const link of document.querySelectorAll('#dashboard-nav a[href^="#"]')) {
+    link.addEventListener('click', () => bootstrap.Collapse.getInstance(byId('dashboard-nav'))?.hide());
+}
 renderBuyer();

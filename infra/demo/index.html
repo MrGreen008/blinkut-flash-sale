@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="theme-color" content="#10241e">
     <title>Blinkut — Flash Sale</title>
+    <link rel="icon" href="data:,">
     <script src="/theme.js"></script>
     <link rel="stylesheet" href="/vendor/bootstrap-5.3.9.min.css"
           integrity="sha384-yEPZ7jP9S0QKiUQ0m3jjsO4ProIW7wvR9gXkI7JOGa2XVsw53Yke2bsdkBbjmmiX">
@@ -12,21 +13,27 @@
     <script defer src="/vendor/bootstrap-5.3.9.min.js"
             integrity="sha384-89aa4glufciPv46aKltztWQEmk+Tu9W2RhzXr6VcnUUEub7F8+06RcL2RYLCOHUq"></script>
     <script defer src="/demo.js"></script>
+    <script defer src="/reference.js"></script>
 </head>
 <body>
 <a class="visually-hidden-focusable skip-link" href="#catalog">Skip to catalog</a>
 <header class="site-header">
-    <nav class="navbar navbar-expand site-width" aria-label="Main navigation">
+    <nav class="navbar navbar-expand-lg site-width" aria-label="Main navigation">
         <a class="navbar-brand brand" href="/" aria-label="Blinkut home">
             <span class="brand-mark" aria-hidden="true"></span>Blinkut<span class="brand-period">.</span>
         </a>
-        <div class="navbar-nav ms-auto align-items-center">
-            <a class="nav-link d-none d-sm-block" href="#catalog">Catalog</a>
-            <a class="nav-link d-none d-sm-block" href="#system">System health</a>
-            <a class="nav-link d-none d-md-block" href="#resources">Resources</a>
-            <a class="nav-link" href="/ai-ops">AI Ops</a>
+        <div class="d-flex align-items-center gap-1 gap-lg-2 ms-auto order-lg-2">
+            <button class="navbar-toggler btn btn-sm" type="button" data-bs-toggle="collapse" data-bs-target="#dashboard-nav" aria-controls="dashboard-nav" aria-expanded="false" aria-label="Toggle navigation"><span class="navbar-toggler-icon"></span></button>
             <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#setup-modal">Evaluator setup</button>
             <button id="theme-toggle" class="btn btn-sm btn-outline-secondary theme-toggle" type="button" aria-label="Dark mode" aria-pressed="false"><span aria-hidden="true">☾</span></button>
+        </div>
+        <div id="dashboard-nav" class="collapse navbar-collapse order-lg-1">
+            <div class="navbar-nav ms-lg-auto me-lg-3">
+                <a class="nav-link" href="#catalog">Catalog</a>
+                <a class="nav-link" href="#system">System health</a>
+                <a class="nav-link" href="#resources">Resources</a>
+                <a class="nav-link" href="/ai-ops">AI Ops</a>
+            </div>
         </div>
     </nav>
 </header>
@@ -68,7 +75,7 @@
     <p id="seed-success" class="alert alert-success mt-3 mb-0" role="status" hidden></p>
     <div class="row g-4 workspace">
         <section id="catalog" class="col-lg-7 col-xl-8" aria-labelledby="catalog-title">
-            <div class="card work-card h-100">
+            <div class="card work-card">
                 <div class="card-body">
                     <div class="section-heading">
                         <div><p class="eyebrow">Inventory</p><h2 id="catalog-title">Store catalog</h2></div>
@@ -96,7 +103,7 @@
         </section>
 
         <section id="purchase" class="col-lg-5 col-xl-4" aria-labelledby="purchase-title">
-            <div class="card work-card h-100">
+            <div class="card work-card">
                 <div class="card-body">
                     <div class="section-heading">
                         <div><p class="eyebrow">Order flow</p><h2 id="purchase-title">Reservation &amp; checkout</h2></div>
@@ -155,22 +162,32 @@
         <h2 id="resources-title">Developer resources</h2>
         <div class="row g-3">
             <div class="col-md-7">
-                <div class="card resource-card h-100"><div class="card-body">
+                <div class="card resource-card"><div class="card-body">
                     <h3>API reference</h3>
-                    <p>Open the Swagger-generated OpenAPI specs for each service.</p>
-                    <div class="resource-links">
-                        <a href="/docs/catalog" target="_blank" rel="noopener">Catalog <span aria-hidden="true">↗</span></a>
-                        <a href="/docs/inventory" target="_blank" rel="noopener">Inventory <span aria-hidden="true">↗</span></a>
-                        <a href="/docs/checkout" target="_blank" rel="noopener">Checkout <span aria-hidden="true">↗</span></a>
+                    <p>Browse the public API contracts for each service.</p>
+                    <div id="reference-controls" class="d-flex flex-wrap gap-2" role="group" aria-label="API services">
+                        <button class="btn btn-sm btn-outline-secondary" type="button" data-reference="catalog" aria-controls="reference-panel" aria-expanded="false">Catalog</button>
+                        <button class="btn btn-sm btn-outline-secondary" type="button" data-reference="inventory" aria-controls="reference-panel" aria-expanded="false">Inventory</button>
+                        <button class="btn btn-sm btn-outline-secondary" type="button" data-reference="checkout" aria-controls="reference-panel" aria-expanded="false">Checkout</button>
+                    </div>
+                    <div id="reference-panel" class="mt-3" hidden>
+                        <div class="d-flex align-items-center justify-content-between gap-2 flex-wrap">
+                            <h4 id="reference-title" class="h6 mb-0"></h4>
+                            <a id="reference-raw" class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener">View raw OpenAPI JSON</a>
+                        </div>
+                        <p id="reference-status" class="small text-body-secondary mb-0 mt-2" role="status"></p>
+                        <div id="reference-endpoints" class="reference-endpoints mt-2"></div>
                     </div>
                 </div></div>
             </div>
             <div class="col-md-5">
-                <div class="card resource-card h-100"><div class="card-body">
+                <div class="card resource-card"><div class="card-body">
                     <h3>AI Ops</h3>
                     <p>Trace checkout errors and inspect service telemetry through the authenticated, read-only MCP tools.</p>
-                    <a href="/ai-ops" class="me-3">Open AI Ops console</a>
-                    <a href="https://github.com/MrGreen008/blinkut-flash-sale/blob/dev/docs/ai-ops.md" target="_blank" rel="noopener">Open AI Ops guide <span aria-hidden="true">↗</span></a>
+                    <div class="d-flex flex-wrap gap-2">
+                        <a class="btn btn-sm btn-primary" href="/ai-ops">Open AI Ops console</a>
+                        <a class="btn btn-sm btn-outline-secondary" href="https://github.com/MrGreen008/blinkut-flash-sale/blob/dev/docs/ai-ops.md" target="_blank" rel="noopener">Open AI Ops guide</a>
+                    </div>
                 </div></div>
             </div>
         </div>

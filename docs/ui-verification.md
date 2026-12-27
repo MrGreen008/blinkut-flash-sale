@@ -1,56 +1,75 @@
 # Frontend verification and rollout
 
-The gateway serves the dashboard, the AI Ops console, and pinned Bootstrap 5.3.9 from the repository. Both pages use a pre-render theme preference and share the same styling. The browser console follows the initialization and JSON response flow in the existing MCP client. Its calls go to the existing authenticated `/mcp` endpoint. [Bootstrap asset reference](https://getbootstrap.com/docs/5.3/getting-started/introduction/).
+## Root cause and repair
 
-## Local verification
+Chrome against `http://localhost:8080` reproduced HTTP 404 for `/theme.js` and `/ai-ops`. The moon button was present in the mounted HTML, but the failed script request left it without a click handler. The console HTML and JavaScript were already on the host and inside the container. The running Nginx workers still used the older routes. `nginx -T` read the updated configuration from the bind mount, while HTTP requests continued to use the worker configuration loaded at startup. Reloading Nginx changed both routes and `/ops.js` to HTTP 200 without changing JavaScript, CSS, Bootstrap or the browser cache.
 
-The focused Chrome walkthrough uses isolated test stores, the existing Compose services, and the local mock payment provider. The local gateway is at `http://127.0.0.1:18080/`. Use the existing private evaluator environment for this workstation. Its files are ignored by Git.
+The final gateway was recreated from the same local Compose project to load the completed configuration. Exact static routes serve both console URL forms and revalidate mutable frontend assets with `Cache-Control: no-cache`. The versioned Bootstrap files keep their immutable policy. The allowlisted API reference reads the existing OpenAPI specs, while the console uses the authenticated MCP transport and the authenticated ten-minute service summary.
+
+## Local startup and acceptance
+
+The verified local gateway is [localhost:8080](http://localhost:8080/). From the repository root on this workstation:
 
 ```powershell
-docker compose -p blinkut-ui-local --env-file .env.ui-local -f compose.yaml -f compose.prod.yaml -f .env.ui-compose.yaml -f .env.ui-ports.yaml up -d --no-build gateway redis payment notification mcp alloy
+$compose = @('-p','blinkut-slot3','--env-file','.env.slot3','-f','compose.yaml','-f','compose.prod.yaml')
+docker context show
+docker compose @compose config --quiet
+docker compose @compose up -d --no-deps --no-build --pull never --force-recreate --wait gateway
+docker compose @compose exec gateway nginx -t
 ```
 
-### Observed results
+The command above refreshes the gateway in the existing running project. On a stopped project, start the required services with `docker compose @compose up -d` first. Use the existing local environment, with evaluator setup enabled only for isolated fixtures. Both the dashboard and [AI Ops console](http://localhost:8080/ai-ops) use the same theme preference.
 
-| Check | Local result |
-| --- | --- |
-| Evaluator and buyer | Seeded five units and selected the product automatically. The catalog displayed five actual units. Buyer ID, expiry, explicit clipboard copy, and existing-token verification worked. Invalid input, an invalid buyer token, a real seed conflict with an outstanding hold, and HTTP 404 with the local evaluator disabled showed the appropriate errors. |
-| Reservation and checkout | Reserving one unit updated the catalog to four. Checkout confirmed, manual polling worked, and replay used the same idempotency key and returned the same order ID. A five-unit request returned 409 and cleared the current order controls and old IDs. Buying the remaining four displayed Sold out, and another request returned a clean rejection. |
-| Retry and expiry | After a server-accepted reservation response was dropped in the browser test, retry reused the same key and created only one hold. A simulated HTTP 429 honored a two-second Retry-After and reused its key. With a local 24-second hold, stock recovered in the catalog before a late checkout returned 409. |
-| Payment failure | At local `FAILURE_PERCENT=100` the order reached `FAILED`. Catalog stock returned from four to five. The failure flag and reservation TTL were restored after testing. |
-| Health | The browser clock advanced five minutes to exercise automatic refresh. Manual refresh, an injected gateway 502 with stale prior UP, and an injected 503/DOWN response were verified. Stopping the actual local Inventory container showed Unreachable; restarting it returned UP. |
-| Responsive and accessibility | Chrome 159 checks at 1920, 1440, 1280, 1024, 768, 390 and 320px in both themes on both pages. No horizontal page overflow. System dark preference, persistence between pages, small modal bounds, and keyboard operation of a section toggle were verified. |
-| AI Ops | Real authenticated MCP calls returned service metrics, 50 sanitized logs, 16 correlated records across services, two lag series, and comparative checkout incident evidence. Missing baseline data was shown as No data. Token-free and incorrect-token calls returned 401. Copy and disconnect worked. No credentials appeared in the screenshots, page text, browser storage or URLs. |
-| Developer resources | All three OpenAPI specs opened in the browser. The external GitHub AI Ops guide returned HTTP 200. |
-| Regression | `mvn -B test` passed all 25 tests, with zero failures, errors or skips. The real PostgreSQL contention test verified 17 reservations and 83 sold-out responses for 100 concurrent requests against 17 units. |
-| Database conservation | The existing `load/audit.sql` returned zero difference and zero oversold units for the success, expiry, retry and payment-failure stores. The success store finished at 0 available / 5 confirmed, expiry at 3 / 0, retry at 1 / 2, and failure at 5 / 0, with zero active holds across those stores. |
-| Static validation | The new scripts passed `node --check` and the local gateway passed `nginx -t`. No uncaught page errors appeared in the passing Chrome checks. |
+To use AI Ops, paste the separately issued local MCP token into the masked field and select **Connect**. The console authenticates, discovers the available tools and loads the recent service summary. The credential stays in page memory and is cleared on disconnect or navigation. **Show** only reveals what is currently typed. Use **Analyse checkout errors** with a real incident window, or copy a dashboard correlation ID to trace its service logs. An empty or unavailable sample is identified in the results.
 
-### Repeat the walkthrough
+The regression script uses Chrome and Playwright Core. If Playwright Core is unavailable, install it outside the repository and point the script to it:
 
-From a fresh checkout, follow the [local development instructions](../README.md#local-development) and use `http://127.0.0.1:8080/` with the default Compose ports. Enable evaluator setup only in the isolated local environment. For manual verification:
+```powershell
+npm install --prefix "$env:TEMP/blinkut-ui-browser" --no-audit --no-fund --no-package-lock playwright-core@1.57.0
+$env:PLAYWRIGHT_MODULE = Join-Path $env:TEMP 'blinkut-ui-browser/node_modules/playwright-core'
+```
 
-1. Seed five units for a fresh store and product. The modal closes after a confirmed seed; the page shows the buyer ID, expiry, and the seeded product's catalog projection.
-2. Reserve one unit and watch availability fall to four. Check out, observe confirmed status, and replay checkout to verify the same order ID. Try to reserve five. The current attempt should show an HTTP 409 rejection and no checkout actions, with the successful order retained in separate history.
-3. Purchase the remaining four units, observe the sold-out badge, and attempt one more reservation. Expand or collapse the catalog, inventory and checkout panels without clearing the current transaction.
-4. To exercise declined payment on a dedicated local stack, set `FAILURE_PERCENT=100` and recreate only its payment service with `docker compose up -d --no-deps --force-recreate payment`. Seed a fresh store, reserve, check out, and observe released stock after failure. Restore the failure flag and recreate the service again.
-5. For expiration, wait past the local reservation TTL without submitting checkout. Stock checks during the hold window read the catalog projection. A later checkout can confirm the hold is no longer usable.
-6. Open `/ai-ops`, connect with the private local MCP token, and run the five read-only tools individually. For tracing, copy the correlation ID from a dashboard transaction. Open an OpenAPI spec and the external AI Ops guide under Developer resources.
+Obtain the local test credential in memory without printing it or placing it in shell history:
 
-### Contract boundaries
+```powershell
+$env:MCP_TOKEN = docker compose @compose exec -T mcp printenv MCP_TOKEN
+try { node tests/ui.acceptance.cjs } finally { Remove-Item Env:MCP_TOKEN -ErrorAction SilentlyContinue }
+```
 
-- The catalog provides projected quantities without a projection version or reservation status. Automatic refresh retries are bounded and display the last actual stock it received. The browser cannot prove when a particular reservation expired from catalog changes. Checkout HTTP 409 indicates an unusable hold, which the UI labels separately from an order's status.
-- Buyer and MCP credentials are kept separately in page memory. Only the light/dark preference is stored across reloads. An unresolved order keeps polling with backoff while the dashboard is open and its buyer credential is valid. The public reserve response includes the reservation ID only, so the UI does not present a client-side expiry countdown.
-- Health distinguishes a readable service status from a gateway error or timeout. An unreachable service can show its previous result as stale. A transient Inventory outage from the earlier walkthrough has no captured response to attribute; startup timing and connection failures are verified locally with controlled checks.
+The checks create a fresh local evaluator store. The health check advances a controlled browser clock by exactly 300,000 ms. The MCP, catalog, checkout and OpenAPI requests go to the actual local services.
+
+### Browser acceptance results
+
+All 25 checks passed in Chrome against the running `blinkut-slot3` stack on port 8080.
+
+| Checks | Result | Observed |
+| --- | --- | --- |
+| 1–4 | PASS | Light first visit, keyboard-accessible theme toggle on a URL with a query and fragment, computed body/card/nav colors, dark persistence and return to light. |
+| 5–10 | PASS | Both console links, both route forms, cache-bypassing reload, Back to Blinkut and logo navigation, and successful JavaScript and CSS requests. The original GitHub guide returned HTTP 200. |
+| 11–13 | PASS | Absent and invalid credentials returned HTTP 401. Valid credentials loaded the service summary and discovered the tools. Real calls returned valid MCP results for metrics, logs, trace, lag and checkout analysis. JSON expansion, copy, clear and disconnect worked. |
+| 14–15 | PASS | Initial, manual and five-minute timed health checks each made exactly five requests. The timestamp advanced. Each service's preview and raw OpenAPI document loaded. |
+| 16–20 | PASS | Seeded five units, observed five and then four through automatic catalog refresh, confirmed checkout, and replayed with the same order ID and idempotency key while stock stayed at four. |
+| 21–23 | PASS | Oversized reservation returned HTTP 409 with cleared current checkout controls and separate order history. The remaining four units sold, the catalog showed zero and Sold out, and another request returned HTTP 409. |
+| 24–25 | PASS | Both pages fit 320, 375, 768, 1024, 1366 and 1920px in both themes, plus a 1100px simulation of a right-docked DevTools viewport. The mobile menu worked. No unexpected console errors, JavaScript/CSS request failures or broken checked navigation. |
+
+The health clock runs in a separate browser context so its five-minute advance does not send future timestamps to the live MCP tools. Nginx validation, JavaScript syntax checks and the Git whitespace check passed. The backend suite was outside this frontend-only change.
 
 ### Screenshots
 
-- [Desktop light](ui-screenshots/desktop-catalog.png)
-- [Desktop dark](ui-screenshots/desktop-dark.png)
-- [Mobile](ui-screenshots/mobile-catalog.png)
+- [Main page · light](ui-screenshots/desktop-catalog.png)
+- [Main page · dark](ui-screenshots/desktop-dark.png)
+- [AI Ops · light](ui-screenshots/ops-light.png)
+- [AI Ops · dark](ui-screenshots/ops-dark.png)
+- [AI Ops · authenticated results](ui-screenshots/ops-console.png)
+- [Expanded API reference](ui-screenshots/api-reference.png)
+- [Mobile dashboard](ui-screenshots/mobile-catalog.png)
+- [Mobile AI Ops](ui-screenshots/mobile-ops.png)
+- [Insufficient stock](ui-screenshots/desktop-rejected.png)
 - [Confirmed checkout](ui-screenshots/desktop-confirmed.png)
-- [Rejected reservation](ui-screenshots/desktop-rejected.png)
-- [AI Ops console](ui-screenshots/ops-console.png)
+
+### Contract boundaries
+
+The catalog shows the last quantity returned by the projection. Retries are bounded, and older reads are cancelled. The reservation endpoint supplies no expiry timestamp. The browser refreshes projected stock during the hold window and reports an unusable hold if checkout returns HTTP 409. The AI Ops trace shows correlated logs. Scrape-based rates and counts are estimates, and absent samples remain unavailable.
 
 ## Deploy after approval
 
@@ -75,7 +94,7 @@ git log -1 --oneline "$release"
 git diff --stat "$previous" "$release"
 ```
 
-Proceed from a clean checkout after confirming the fetched SHA is the reviewed release and the file list contains only the frontend, gateway static routes and documentation. Recreate the gateway to pick up the bind-mounted frontend and Nginx configuration.
+Proceed from a clean checkout after confirming the fetched SHA is the reviewed release and the file list contains only the frontend, gateway static routes, documentation and browser test. Recreate the gateway to pick up the bind-mounted frontend and Nginx configuration.
 
 ```sh
 git switch --detach "$release"
@@ -84,7 +103,7 @@ sudo docker compose -f compose.yaml -f compose.prod.yaml run --rm --no-deps gate
 sudo docker compose -f compose.yaml -f compose.prod.yaml up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 60 gateway
 
 base=https://blinkut-flash-sale.duckdns.org
-for path in / /ai-ops /demo.css /demo.js /theme.js /ops.js /vendor/bootstrap-5.3.9.min.css /vendor/bootstrap-5.3.9.min.js; do
+for path in / /ai-ops /ai-ops/ /demo.css /demo.js /theme.js /ops.js /reference.js /vendor/bootstrap-5.3.9.min.css /vendor/bootstrap-5.3.9.min.js; do
   curl -fsS "$base$path" -o /dev/null || exit 1
 done
 for service in catalog inventory checkout payment notification; do
