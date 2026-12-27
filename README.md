@@ -176,7 +176,9 @@ The database and broker have named persistent volumes. Docker restart policies r
 | POST `/api/payments/webhook` | X-Signature HMAC |
 | GET `/api/orders/{id}` | Buyer JWT |
 
-The browser demo uses evaluator-issued tokens when setup is enabled. Open `/` and select a store/product to seed, reserve and track checkout. API schemas are available at `/docs/catalog`, `/docs/inventory` and `/docs/checkout`.
+The flash sale UI uses evaluator-issued buyer tokens. Open `/` and use **Evaluator setup** to seed a test allocation when setup is enabled, or paste an existing buyer token. The UI keeps the token in page memory and displays availability from the catalog projection. Inventory verifies stock at reservation time. **Developer resources** links to the three OpenAPI schemas and the AI Ops guide. Open `/ai-ops` to run the existing read-only MCP tools with a separately issued MCP token.
+
+The gateway serves pinned Bootstrap 5.3.9 assets from the repository, so the UI needs no frontend build or runtime CDN. See the [frontend verification and gateway rollout steps](docs/ui-verification.md).
 
 ## Wire assumptions
 

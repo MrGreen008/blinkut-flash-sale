@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="theme-color" content="#10241e">
+    <title>Blinkut — AI Ops</title>
+    <link rel="icon" href="data:,">
+    <script src="/theme.js"></script>
+    <link rel="stylesheet" href="/vendor/bootstrap-5.3.9.min.css"
+          integrity="sha384-yEPZ7jP9S0QKiUQ0m3jjsO4ProIW7wvR9gXkI7JOGa2XVsw53Yke2bsdkBbjmmiX">
+    <link rel="stylesheet" href="/demo.css">
+    <script defer src="/ops.js"></script>
+</head>
+<body>
+<a class="visually-hidden-focusable skip-link" href="#ops-console">Skip to console</a>
+<header class="site-header">
+    <nav class="navbar navbar-expand site-width ops-nav" aria-label="Main navigation">
+        <a class="navbar-brand brand" href="/" aria-label="Blinkut home">
+            <span class="brand-mark" aria-hidden="true"></span>Blinkut<span class="brand-period">.</span>
+        </a>
+        <div class="navbar-nav ms-auto align-items-center">
+            <a class="btn btn-sm btn-outline-secondary" href="/">Back to Blinkut</a>
+            <a class="nav-link" href="https://github.com/MrGreen008/blinkut-flash-sale/blob/dev/docs/ai-ops.md" target="_blank" rel="noopener">AI Ops guide</a>
+            <button id="theme-toggle" class="btn btn-sm btn-outline-secondary theme-toggle" type="button" aria-label="Dark mode" aria-pressed="false"><span aria-hidden="true">☾</span></button>
+        </div>
+    </nav>
+</header>
+<main class="site-width">
+    <section class="ops-intro" aria-labelledby="ops-title">
+        <h1 id="ops-title">AI Ops Console</h1>
+        <p class="ops-lead">Investigate checkout failures, service performance, correlated traces and consumer lag.</p>
+        <p class="mb-0">Investigate checkout failures with Prometheus metrics and sanitized Loki logs. Blinkut’s read-only Model Context Protocol (MCP) server exposes the same tools to this console and compatible AI clients. The incident analysis applies rules to observed evidence. An external AI client can use those results in a conversation.</p>
+    </section>
+    <section id="ops-console" class="row g-3 ops-layout" aria-label="Run an investigation">
+        <div class="col-lg-5 col-xl-4">
+            <div class="card work-card">
+                <div class="card-body">
+                    <h2>MCP access</h2>
+                    <form id="mcp-access" autocomplete="off">
+                        <label class="form-label" for="mcp-token">MCP bearer token</label>
+                        <div class="input-group">
+                            <input id="mcp-token" type="password" class="form-control" autocomplete="off" spellcheck="false" required aria-describedby="mcp-help">
+                            <button id="mcp-reveal" class="btn btn-outline-secondary" type="button" aria-controls="mcp-token" aria-pressed="false">Show</button>
+                        </div>
+                        <p id="mcp-help" class="form-text mb-2">Use the private read-only token issued by the operator. The console keeps it in page memory.</p>
+                        <div class="d-flex flex-wrap gap-2">
+                            <button id="mcp-connect" class="btn btn-outline-secondary" type="submit">Connect</button>
+                            <button id="mcp-clear" class="btn btn-outline-secondary" type="button">Disconnect</button>
+                        </div>
+                    </form>
+                    <p id="mcp-connection" class="small text-body-secondary mt-2 mb-0" role="status">Disconnected</p>
+                    <hr>
+                    <h2>Service overview</h2>
+                    <label class="form-label" for="summary-service">Service</label>
+                    <div class="input-group">
+                        <select id="summary-service" class="form-select" disabled>
+                            <option value="checkout">Checkout</option><option value="inventory">Inventory</option>
+                            <option value="catalog">Catalog</option><option value="payment">Payment</option>
+                            <option value="notification">Notification</option>
+                        </select>
+                        <button id="summary-refresh" class="btn btn-outline-secondary" type="button" disabled>Refresh</button>
+                    </div>
+                    <p id="summary-status" class="small text-body-secondary mt-2" role="status">Connect to load the recent 10-minute summary.</p>
+                    <div id="summary-results"></div>
+                </div>
+            </div>
+        </div>
+        <div class="col-lg-7 col-xl-8">
+            <section class="card work-card" aria-labelledby="results-title">
+                <div class="card-body">
+                    <h2 id="results-title">Investigation tools</h2>
+                    <div id="tool-controls" class="nav nav-pills tool-controls flex-wrap gap-2 mb-3" role="group" aria-label="Investigation tool">
+                        <button class="nav-link active" data-tool="analyze_checkout_errors" aria-pressed="true" type="button">Checkout error analysis</button>
+                        <button class="nav-link" data-tool="get_service_metrics" aria-pressed="false" type="button">Service metrics</button>
+                        <button class="nav-link" data-tool="search_service_logs" aria-pressed="false" type="button">Log explorer</button>
+                        <button class="nav-link" data-tool="trace_correlation_id" aria-pressed="false" type="button">Distributed trace</button>
+                        <button class="nav-link" data-tool="get_consumer_lag" aria-pressed="false" type="button">Consumer lag</button>
+                    </div>
+                    <form id="tool-form">
+                        <div id="service-field" class="mt-3">
+                            <label class="form-label" for="ops-service">Service</label>
+                            <select id="ops-service" class="form-select">
+                                <option value="checkout">Checkout</option><option value="inventory">Inventory</option>
+                                <option value="catalog">Catalog</option><option value="payment">Payment</option>
+                                <option value="notification">Notification</option>
+                            </select>
+                        </div>
+                        <div id="time-fields" class="mt-3">
+                            <label class="form-label" for="start-time">Start time</label>
+                            <input id="start-time" class="form-control" type="datetime-local" step="1" required aria-describedby="timezone">
+                            <label class="form-label mt-2" for="end-time">End time</label>
+                            <input id="end-time" class="form-control" type="datetime-local" step="1" required aria-describedby="timezone">
+                            <p id="timezone" class="form-text mb-2"></p>
+                            <button id="recent-window" class="btn btn-sm btn-outline-secondary" type="button">Last 15 minutes</button>
+                        </div>
+                        <div id="severity-field" class="mt-3" hidden>
+                            <label class="form-label" for="severity">Severity (optional)</label>
+                            <select id="severity" class="form-select">
+                                <option value="">All severities</option><option>TRACE</option><option>DEBUG</option>
+                                <option>INFO</option><option>WARN</option><option>ERROR</option>
+                            </select>
+                        </div>
+                        <div id="correlation-field" class="mt-3" hidden>
+                            <label class="form-label" for="correlation">Correlation ID (UUID)</label>
+                            <input id="correlation" class="form-control" maxlength="36" required spellcheck="false"
+                                   pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}" disabled>
+                        </div>
+                        <div id="lag-field" class="mt-3" hidden>
+                            <label class="form-label" for="lag-minutes">Time window (minutes)</label>
+                            <input id="lag-minutes" class="form-control" type="number" value="15" min="1" max="120" required disabled>
+                        </div>
+                        <button id="run-tool" class="btn btn-primary mt-3" type="submit" disabled>Analyse checkout errors</button>
+                    </form>
+                    <hr>
+                    <div class="section-heading flex-wrap gap-2">
+                        <h3 class="h5 mb-0">Investigation results</h3>
+                        <div class="d-flex flex-wrap gap-2">
+                            <button id="copy-results" class="btn btn-sm btn-outline-secondary" type="button" disabled>Copy response</button>
+                            <button id="clear-results" class="btn btn-sm btn-outline-secondary" type="button" disabled>Clear results</button>
+                        </div>
+                    </div>
+                    <p id="ops-feedback" class="alert alert-light mt-2" role="status">Connect with an MCP token and select a tool.</p>
+                    <div id="ops-results"></div>
+                    <details id="raw-viewer" class="order-details" hidden>
+                        <summary>Raw JSON response</summary>
+                        <pre id="raw-result" class="raw-response mt-2"></pre>
+                    </details>
+                </div>
+            </section>
+        </div>
+    </section>
+    <section class="card work-card ops-docs" aria-labelledby="ops-docs-title">
+        <div class="card-body">
+            <h2 id="ops-docs-title">AI Ops documentation</h2>
+            <details open>
+                <summary>Tools and parameters</summary>
+                <div class="table-responsive mt-2">
+                    <table class="table ops-table">
+                        <thead><tr><th scope="col">Tool</th><th scope="col">Parameters</th><th scope="col">Interpretation</th></tr></thead>
+                        <tbody>
+                            <tr><td><code>get_service_metrics</code></td><td>Service, start and end</td><td>Estimated request count, rate, HTTP 5xx fraction, histogram P95 and status distribution.</td></tr>
+                            <tr><td><code>search_service_logs</code></td><td>Service, start and end, optional severity</td><td>Up to 50 sanitized records.</td></tr>
+                            <tr><td><code>trace_correlation_id</code></td><td>Correlation UUID, start and end</td><td>Up to 100 matching logs across services. A correlation ID groups logs without measuring spans.</td></tr>
+                            <tr><td><code>get_consumer_lag</code></td><td>Time window, 1–120 minutes</td><td>Maximum fetch lag in records by service. An empty series means no data.</td></tr>
+                            <tr><td><code>analyze_checkout_errors</code></td><td>Start and end</td><td>Compares checkout with a preceding window of equal duration using payment, inventory and log evidence.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </details>
+            <details>
+                <summary>Connect an external MCP client</summary>
+                <p class="mt-2">Use this site’s <code>/mcp</code> endpoint with Streamable HTTP. Configure an <code>Authorization: Bearer &lt;MCP_TOKEN&gt;</code> header using the operator-issued token. The client initializes the protocol before listing or calling tools.</p>
+                <p>Send ISO 8601 timestamps with an explicit offset. Use a window of up to two hours. For example, after initialization:</p>
+                <pre>{
+  "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+  "params": {"name": "get_consumer_lag", "arguments": {"time_window_minutes": 15}}
+}</pre>
+            </details>
+            <details>
+                <summary>Investigate a checkout incident</summary>
+                <p class="mt-2 mb-0">Start with the actual incident window and its timezone. Compare checkout outcome rates with the preceding window, inspect payment and compensation evidence, then trace a returned correlation ID. Scrape-derived counts are estimates and may be absent in sparse windows. Timing alone does not establish a cause.</p>
+            </details>
+            <div class="resource-links mt-3">
+                <a href="https://github.com/MrGreen008/blinkut-flash-sale/blob/dev/docs/ai-ops.md" target="_blank" rel="noopener">GitHub AI Ops guide</a>
+                <a href="/docs/catalog" target="_blank" rel="noopener">Catalog OpenAPI</a>
+                <a href="/docs/inventory" target="_blank" rel="noopener">Inventory OpenAPI</a>
+                <a href="/docs/checkout" target="_blank" rel="noopener">Checkout OpenAPI</a>
+            </div>
+        </div>
+    </section>
+</main>
+<footer class="site-width site-footer"><span class="brand">Blinkut<span class="brand-period">.</span></span><span>AI Ops</span></footer>
+</body>
+</html>
